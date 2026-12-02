@@ -137,7 +137,7 @@ go_term_rank_shift <- function(d, min_genes = 5L) {
 # Member-gene ranks for the GO terms shifted most toward high and low diversity
 #######
 # 1. Take the n_each most negative and n_each most positive rank_shift terms
-# 2. One row per term, one point per member gene at its diversity rank
+# 2. One row per term, one point per member gene at its diversity rank, coloured by gene group
 # 3. Mark each term's median rank (black diamond) and the panel median (dashed line)
 # Returns the ggplot; saving is left to the caller.
 plot_go_term_rank_shift <- function(go, d, n_each = 15L) {
@@ -145,17 +145,22 @@ plot_go_term_rank_shift <- function(go, d, n_each = 15L) {
   top <- unique(rbind(head(go, n_each), tail(go, n_each)))
   pts <- do.call(rbind, lapply(seq_len(nrow(top)), function(j) {
     g <- strsplit(top$gene_names[j], ';', fixed = TRUE)[[1]]
+    i <- match(g, d$gene_name)
     data.frame(label = sprintf('%s (n=%d)', top$term[j], top$n_genes[j]), gene_name = g,
-      rank = d$rank_highest_first[match(g, d$gene_name)])
+      rank = d$rank_highest_first[i], gene_group = d$gene_group[i])
   }))
   lev <- sprintf('%s (n=%d)', top$term, top$n_genes)
   pts$label <- factor(pts$label, levels = rev(lev))
   med <- data.frame(label = factor(lev, levels = rev(lev)), rank = top$median_rank)
   ggplot2::ggplot(pts, ggplot2::aes(rank, label)) +
     ggplot2::geom_vline(xintercept = stats::median(seq_len(nrow(d))), linetype = 'dashed', colour = 'grey50') +
-    ggplot2::geom_point(alpha = 0.5, size = 1.2, colour = 'grey30') +
+    ggplot2::geom_point(ggplot2::aes(colour = gene_group), alpha = 0.75, size = 1.5) +
     ggplot2::geom_point(data = med, shape = 18, size = 3.5, colour = 'black') +
+    ggplot2::scale_colour_manual(name = 'Gene group',
+      values = c(housekeeping = '#1B9E77', cell_type_specific = '#D95F02', not_expressed = '#7570B3'),
+      labels = c(housekeeping = 'Housekeeping', cell_type_specific = 'Cell-type-specific',
+        not_expressed = 'Not expressed')) +
     ggplot2::scale_x_continuous(limits = c(1, nrow(d)), breaks = c(1, 50, 100, nrow(d))) +
     ggplot2::labs(x = 'Diversity rank (1 = highest cluster_quadratic_diversity)', y = NULL) +
-    ggplot2::theme_bw(base_size = 9)
+    ggplot2::theme_bw(base_size = 9) + ggplot2::theme(legend.position = 'bottom')
 }

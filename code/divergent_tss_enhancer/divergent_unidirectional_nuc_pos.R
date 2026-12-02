@@ -7,7 +7,7 @@ source(file.path(ROOT, 'code/nucleosome_positioning/process_nuc_pos.R'))
 suppressPackageStartupMessages({library(data.table); library(ggplot2)})
 
 ########
-# Settings: inputs, output folder and bootstrap draws
+# Settings: inputs and output folder
 ########
 
 # 1. Read the clustering result (reads, clusters, windows) of the TSS clustering;
@@ -15,12 +15,10 @@ suppressPackageStartupMessages({library(data.table); library(ggplot2)})
 #    was oriented, as for any pooled promoters).
 # 2. Read the 31-sample LCL table (fire_dir locates the fibertools nuc_by_chr files).
 # 3. Write tables/ and plots/ under nucleosome_positioning.
-# 4. bootstrap: crossed locus x sample draws for the centre-occupancy interval.
 nuc_config <- function() list(
   clustering = file.path(ROOT, 'LCL_project/divergent_tss_enhancer/clustering_results/tables/clustering.rds'),
   samples = '/project/spott/1_Shared_projects/LCL_Fiber_seq/Data/LCL_sample_metatable_merged_samples_31samples.csv',
-  output = file.path(ROOT, 'LCL_project/divergent_tss_enhancer/nucleosome_positioning'),
-  bootstrap = 500L, seed = 1L)
+  output = file.path(ROOT, 'LCL_project/divergent_tss_enhancer/nucleosome_positioning'))
 
 ########
 # One anchor row per clustered window, matching the clustered bases exactly
@@ -69,33 +67,17 @@ nuc_reads <- function(assignments, anchors) {
 }
 
 ########
-# Per-read nucleosome positions, occupancy profiles and summaries
+# Pooled nucleosome occupancy profiles
 ########
 
-# 1. Per read: midpoints of the nearest nucleosome left (< 0) and right (>= 0)
-#    of the anchor, the gap between them, and whether one covers the anchor
-#    (read_position_summary()).
-# 2. Medians per class x cluster and per class (all clusters), with a 95%
-#    crossed locus x sample bootstrap interval for centre occupancy
-#    (position_summary_by_group()).
-# 3. Per 10-bp position: fraction of reads with a nucleosome covering it, per
-#    window x class x cluster (occupancy_profile()), pooled per class x cluster
-#    and per class.
 nuc_summaries <- function(footprints, reads, anchors, cfg) {
-  pos <- read_position_summary(footprints, reads)
-  by_cluster <- position_summary_by_group(pos, by = c('class', 'cluster'),
-    bootstrap = cfg$bootstrap, seed = cfg$seed, sample_col = 'sample_name')
-  by_class <- position_summary_by_group(pos, by = 'class',
-    bootstrap = cfg$bootstrap, seed = cfg$seed, sample_col = 'sample_name')
-  summary <- rbind(by_class[, cluster := 'all'], by_cluster, use.names = TRUE)
   occ <- occupancy_profile(footprints, reads, anchors, by = c('region_id', 'class', 'cluster'))
   profile <- rbind(occ[, .(cluster = 'all', n_occupied = sum(n_occupied), n_reads = sum(n_reads)), by = .(class, pos)],
     occ[, .(n_occupied = sum(n_occupied), n_reads = sum(n_reads)), by = .(class, cluster = as.character(cluster), pos)])
   profile[, fraction := n_occupied / n_reads]
   levels <- c('all', levels(reads$cluster))
-  summary[, cluster := factor(as.character(cluster), levels = levels)]
   profile[, cluster := factor(cluster, levels = levels)]
-  list(molecules = pos, summary = summary, occupancy = profile)
+  list(occupancy = profile)
 }
 
 ########
@@ -104,10 +86,6 @@ nuc_summaries <- function(footprints, reads, anchors, cfg) {
 
 # 1. nucleosome_occupancy_by_cluster.pdf: occupancy along the window, one
 #    panel for all reads and one per cluster, divergent vs unidirectional.
-# 2. nucleosome_positions_by_cluster.pdf: per-read midpoints of the nearest
-#    nucleosome left / right of the anchor and the gap between them.
-# 3. centre_occupancy_by_cluster.pdf: fraction of reads with a nucleosome on
-#    the anchor base, with the bootstrap interval.
 nuc_plots <- function(s, reads, output, oriented) {
   class_colors <- fiberseq_category_palette(reads$class)
   x_label <- if (oriented)
@@ -125,28 +103,7 @@ nuc_plots <- function(s, reads, output, oriented) {
       title = 'Nucleosome occupancy (fibertools nuc calls, all sizes)') +
     cowplot::theme_cowplot(font_size = 10) + cowplot::panel_border() + theme(legend.position = 'bottom')
   ggsave(file.path(output, 'nucleosome_occupancy_by_cluster.pdf'), p1, width = 8, height = 1.4 * nrow(n) + 1.5)
-  long <- melt(rbind(copy(s$molecules)[, cluster := 'all'], copy(s$molecules)[, cluster := as.character(cluster)]),
-    id.vars = c('RID', 'class', 'cluster'), measure.vars = c('minus1_mid', 'plus1_mid', 'nfr_width'),
-    variable.name = 'metric', value.name = 'value')[!is.na(value)]
-  long[, cluster := factor(cluster, levels = levels(s$summary$cluster))]
-  p2 <- ggplot(long, aes(class, value, fill = class)) +
-    geom_boxplot(outlier.shape = NA, width = .6, alpha = .8, linewidth = .3) +
-    facet_grid(metric ~ cluster, scales = 'free_y', labeller = labeller(metric = c(
-      minus1_mid = 'nearest nucleosome < 0\nmidpoint (bp)', plus1_mid = 'nearest nucleosome >= 0\nmidpoint (bp)',
-      nfr_width = 'gap between them (bp)'))) +
-    scale_fill_manual(values = class_colors, guide = 'none') +
-    labs(x = NULL, y = NULL, title = 'Nucleosomes flanking the window centre, per read',
-      subtitle = sub('^Position', 'Positions', x_label)) +
-    cowplot::theme_cowplot(font_size = 9) + cowplot::panel_border() + theme(axis.text.x = element_text(angle = 30, hjust = 1))
-  ggsave(file.path(output, 'nucleosome_positions_by_cluster.pdf'), p2, width = 2 + 1.6 * nlevels(long$cluster), height = 7)
-  p3 <- ggplot(s$summary, aes(cluster, frac_anchor_occupied, colour = class)) +
-    geom_point(size = 2, position = position_dodge(.5)) +
-    geom_errorbar(aes(ymin = tss_lower, ymax = tss_upper), width = .2, position = position_dodge(.5)) +
-    scale_colour_manual(values = class_colors) + scale_y_continuous(limits = c(0, 1)) +
-    labs(x = NULL, y = 'Fraction with a nucleosome on the centre base', colour = 'TSS class',
-      caption = '95% crossed locus x sample bootstrap intervals') +
-    cowplot::theme_cowplot(font_size = 10) + cowplot::panel_border()
-  ggsave(file.path(output, 'centre_occupancy_by_cluster.pdf'), p3, width = 7, height = 4.5)
+
 }
 
 ########
@@ -182,8 +139,6 @@ nuc_main <- function(cfg = nuc_config(), n_loci = NULL) {
   tables <- file.path(cfg$output, 'tables'); plots <- file.path(cfg$output, 'plots')
   dir.create(tables, recursive = TRUE, showWarnings = FALSE); dir.create(plots, showWarnings = FALSE)
   fwrite(footprints, file.path(tables, 'nucleosome_footprints.tsv.gz'), sep = '\t')
-  fwrite(s$molecules, file.path(tables, 'nucleosome_molecules.tsv.gz'), sep = '\t')
-  fwrite(s$summary, file.path(tables, 'nucleosome_position_summary.tsv'), sep = '\t')
   fwrite(s$occupancy, file.path(tables, 'nucleosome_occupancy_profiles.tsv'), sep = '\t')
   saveRDS(list(config = cfg, anchors = anchors, n_loci = n_loci, oriented = oriented,
     source = 'fibertools ft extract nuc_by_chr; longest alignment per read; all sizes',
@@ -194,7 +149,7 @@ nuc_main <- function(cfg = nuc_config(), n_loci = NULL) {
 }
 if (sys.nframe() == 0L) {
   if ('--pilot' %in% commandArgs(trailingOnly = TRUE)) {
-    cfg <- nuc_config(); cfg$output <- tempfile('nuc-pilot-'); cfg$bootstrap <- 20L
+    cfg <- nuc_config(); cfg$output <- tempfile('nuc-pilot-')
     nuc_main(cfg, n_loci = 20L); unlink(cfg$output, recursive = TRUE)
     message('PILOT PASSED; temporary outputs removed')
   } else nuc_main()

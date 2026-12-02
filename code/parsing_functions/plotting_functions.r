@@ -793,7 +793,8 @@ plot_region_panels <- function(res,
 #   variants              - "genomic": SNP table (chr, pos, ref, alt,
 #                           variant_id) marked below the heatmap when the
 #                           region has no focal SNP
-#   show_cluster_profiles - "genomic": add per-cluster observed-site m6A filled profiles on top
+#   show_cluster_profiles - "genomic": add per-cluster observed-site m6A profiles on top,
+#                           one bar per base, no smoothing
 #   split_alleles         - "genomic": split rows by allele, then cluster
 #   cluster_label         - "genomic": title text used with include_haplotype
 #   sample_label_column   - "genomic": assignments column for sample labels
@@ -819,7 +820,8 @@ plot_region_panels <- function(res,
 #   draw = FALSE: ComplexHeatmap Heatmap object; draw = TRUE: invisible NULL
 #   (the heatmap is drawn as a side effect)
 # ---------------------------------------------------------------------------
-# Filled unsmoothed methylation profile on the original genomic coordinate axis.
+# Unsmoothed per-base methylation profile on the original genomic coordinate axis:
+# one 1-bp bar per position, never joined across positions.
 # Missing positions are omitted from the profile, rather than assigned zero.
 methylation_area_annotation <- function(values, color, height = grid::unit(12, "mm")) {
   ComplexHeatmap::AnnotationFunction(which="column", n=length(values), height=height,
@@ -829,11 +831,9 @@ methylation_area_annotation <- function(values, color, height = grid::unit(12, "
       keep <- is.finite(y)
       grid::pushViewport(grid::viewport(xscale=c(.5,length(index)+.5),yscale=c(0,1),clip=FALSE))
       if (any(keep)) {
-        xx <- x[keep]; yy <- y[keep]
-        grid::grid.polygon(x=grid::unit(c(xx[1],xx,tail(xx,1)),"native"),
-          y=grid::unit(c(0,yy,0),"native"),gp=grid::gpar(fill=color,col=NA))
-        grid::grid.lines(x=grid::unit(xx,"native"),y=grid::unit(yy,"native"),
-          gp=grid::gpar(col=color,lwd=.6))
+        grid::grid.rect(x=grid::unit(x[keep],"native"),y=grid::unit(0,"native"),
+          width=grid::unit(1,"native"),height=grid::unit(y[keep],"native"),
+          just=c("centre","bottom"),gp=grid::gpar(fill=color,col=NA))
       }
       grid::grid.yaxis(at=c(0,.5,1),label=c("0",".5","1"),gp=grid::gpar(fontsize=6))
       grid::popViewport()
@@ -1040,7 +1040,7 @@ plot_read_heatmap <- function(res, region = res$region, sample_colors = NULL,
       column_title = paste(c(region$annotation,
         if (include_haplotype) paste0(cluster_label, "; focal allele annotated per sample"),
         if (split_alleles) "Rows split by focal allele, then cluster",
-        if (show_cluster_profiles) "Top: m6A at observed sites per cluster; filled, no smoothing",
+        if (show_cluster_profiles) "Top: per-base m6A at observed sites per cluster, no smoothing",
         if (anchor$promoter) anchor$x_label,
         if (include_haplotype && !nrow(snps)) "No phased heterozygous SNP in this window",
         paste0(region$chr, ":", region$analysis_start, "-", region$analysis_end)), collapse = "\n"),
@@ -1506,30 +1506,36 @@ molecule_tracks <- function(res, track_colors = MOLECULE_TRACK_COLORS) {
 # of width bar_width() separated by bar_gap().
 #
 # Inputs:
-#   ex     - example row (window_start, window_end)
-#   n_bars - number of colour bars left of the window
+#   ex      - example row (window_start, window_end)
+#   n_bars  - number of colour bars left of the window
+#   n_right - number of colour bars right of the window
 # Output:
-#   bar_width(), bar_gap(): bp; molecule_xlim(): c(left, window_end)
+#   bar_width(), bar_gap(): bp; molecule_xlim(): c(left, right), right =
+#   window_end when n_right = 0
 # ---------------------------------------------------------------------------
 bar_width <- function(ex) 0.022 * (ex$window_end - ex$window_start)
 bar_gap   <- function(ex) 0.006 * (ex$window_end - ex$window_start)
-molecule_xlim <- function(ex, n_bars) {
-  c(ex$window_start - n_bars * (bar_width(ex) + bar_gap(ex)) - bar_gap(ex), ex$window_end)
+molecule_xlim <- function(ex, n_bars, n_right = 0L) {
+  c(ex$window_start - n_bars * (bar_width(ex) + bar_gap(ex)) - bar_gap(ex),
+    ex$window_end + if (n_right > 0) n_right * (bar_width(ex) + bar_gap(ex)) + bar_gap(ex) else 0)
 }
 
 # ---------------------------------------------------------------------------
 # One row per molecule, facetted by `facet_col`, with a colour bar per
-# molecule left of the window for each column in `bar_cols`; dashed lines mark
-# the tested region.
+# molecule left of the window for each column in `bar_cols` and right of it for
+# each column in `right_bar_cols`; dashed lines mark the tested region.
 #
 # Inputs:
 #   rows            - one row per molecule: RID, y (stack_rows()), facet_col
-#                     and the bar_cols
+#                     and the bar columns
 #   tracks          - molecule_tracks() result
 #   ex              - example row (chrom, start, end, window_start, window_end)
 #   facet_col       - facet column of rows
 #   facet_labels    - named facet strip labels
-#   bar_cols        - columns of rows drawn as colour bars
+#   bar_cols        - columns of rows drawn as colour bars left of the window,
+#                     the first one next to it
+#   right_bar_cols  - columns of rows drawn as colour bars right of the window,
+#                     the last one right-most
 #   bar_palette     - colours of the bar values
 #   legend_extra    - bar values to list in the legend after the track classes
 #   title, subtitle - plot labels
@@ -1542,10 +1548,10 @@ molecule_xlim <- function(ex, n_bars) {
 plot_molecules <- function(rows, tracks, ex, facet_col, facet_labels,
                            bar_cols = character(), bar_palette = NULL, legend_extra = NULL,
                            title = NULL, subtitle = NULL, track_colors = MOLECULE_TRACK_COLORS,
-                           breaks = NULL, theme_overrides = list()) {
+                           breaks = NULL, theme_overrides = list(), right_bar_cols = character()) {
   bw   <- bar_width(ex)
   gap  <- bar_gap(ex)
-  xlim <- molecule_xlim(ex, length(bar_cols))
+  xlim <- molecule_xlim(ex, length(bar_cols), length(right_bar_cols))
   if (is.null(breaks)) {
     breaks <- pretty(c(ex$window_start, ex$window_end), n = 5)
     breaks <- breaks[breaks >= ex$window_start & breaks <= ex$window_end]
@@ -1561,6 +1567,10 @@ plot_molecules <- function(rows, tracks, ex, facet_col, facet_labels,
     xmax <- ex$window_start - gap - (i - 1) * (bw + gap)
     data.frame(facet = rows$facet, y = rows$y, xmin = xmax - bw, xmax = xmax,
                fill = as.character(rows[[bar_cols[i]]]))
+  }), lapply(seq_along(right_bar_cols), function(i) {
+    xmin <- ex$window_end + gap + (i - 1) * (bw + gap)
+    data.frame(facet = rows$facet, y = rows$y, xmin = xmin, xmax = xmin + bw,
+               fill = as.character(rows[[right_bar_cols[i]]]))
   }))
 
   p <- ggplot() +

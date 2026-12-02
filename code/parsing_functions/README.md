@@ -363,8 +363,10 @@ toward that threshold. D/N gaps are unobserved. `clip_to_aligned_blocks()` also
 breaks display annotations at those gaps, and the m6A profile denominator counts
 only fibers aligned at each position. Macrophage behavior is unchanged.
 
-Methylation profiles use observed m6A-call positions and are drawn as color-filled
-areas without smoothing by default. `pileup_reads()` and `load_region_results()`
+Methylation profiles use observed m6A-call positions and are drawn without smoothing
+by default; the per-cluster profiles above genomic read heatmaps
+(`methylation_area_annotation()`) are one bar per base, never joined across
+positions. `pileup_reads()` and `load_region_results()`
 default to no smoothing; region figures use the raw `frac` column. Genomic read
 heatmaps and locus figures omit unobserved positions from their profile values.
 A caller can supply `observed_positions` to retain the site set defined before

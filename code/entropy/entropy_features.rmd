@@ -637,7 +637,7 @@ Input files:
      
 5. Raw $H$ grows with both the number of clusters and their evenness, whereas $H_{\text{norm}}$ measures evenness only, relative to that gene's $K$. 
 
-Output tables(`LCL_project/entropy/molecule_cluster_entropy/k10_n1/`):
+Output tables(`LCL_project/entropy/molecule_cluster_entropy/k10_n1_non_consensus/tables/`; figures in its `plots/`; other clustering runs, e.g. `consensus_k15_n0.5` or `tss_1kb_consensus_k15_n0.5`, have their own folder, chosen with `MOLECULE_RUN`):
 
   - `gene_molecule_cluster_entropy.tsv` (one row per gene)
   
@@ -648,8 +648,10 @@ Output tables(`LCL_project/entropy/molecule_cluster_entropy/k10_n1/`):
 ```{r molecule-cluster-tables-setup}
 MOLECULE_OUT <- Sys.getenv("MOLECULE_ENTROPY_OUT",
   file.path(PROJECT, "LCL_project/entropy/molecule_cluster_entropy"))
-MOLECULE_TABLES <- file.path(MOLECULE_OUT, "k10_n1")
-MOLECULE_FIGURES <- file.path(MOLECULE_OUT, "figures")
+# one folder per clustering run, e.g. consensus_k15_n0.5 or tss_1kb_consensus_k15_n0.5
+MOLECULE_RUN <- Sys.getenv("MOLECULE_RUN", "k10_n1_non_consensus")
+MOLECULE_TABLES <- file.path(MOLECULE_OUT, MOLECULE_RUN, "tables")
+MOLECULE_FIGURES <- file.path(MOLECULE_OUT, MOLECULE_RUN, "plots")
 dir.create(MOLECULE_FIGURES, recursive = TRUE, showWarnings = FALSE)
 ```
 
@@ -702,8 +704,9 @@ MOLECULE_SPEC <- list(name = "Molecule-cluster entropy",
 molecule_metrics <- molecule_valid[, .(gene_name, shannon_entropy_bits, normalized_entropy)]
 molecule_plot <- merge(molecule_metrics, genes[, .(gene_name, group, puffin_motif, plus1_start_mean_bp)],
                        by = "gene_name")
-stopifnot(setequal(molecule_plot$gene_name, molecule_valid$gene_name),
-          setequal(molecule_plot$gene_name, genes$gene_name))
+stopifnot(setequal(molecule_plot$gene_name, molecule_valid$gene_name))
+# the original clusters give the 148 nucleosome genes; consensus runs can have fewer multi-cluster genes
+if (MOLECULE_RUN == "k10_n1_non_consensus") stopifnot(setequal(molecule_plot$gene_name, genes$gene_name))
 molecule_fp <- merge(fp_genes[, .(gene_name, group, footprint_class, fraction_with_footprint)],
                      molecule_metrics, by = "gene_name")
 ```
@@ -796,17 +799,20 @@ save_molecule_pdf(p, "06_entropy_vs_cluster_number.pdf", 11, 6)
 p
 ```
 
-Distribution of molecule-cluster Shannon entropy over all valid genes, all gene groups pooled; bin width 0.05 bits
+Distribution of molecule-cluster entropy over all valid genes, all gene groups pooled; bin width 0.05. Left: raw entropy (bits), right: normalized entropy
 
-```{r molecule-shannon-histogram, fig.width=9, fig.height=6}
-plot_shannon_histogram <- function(d) {
-  ggplot(d[is.finite(shannon_entropy_bits)], aes(shannon_entropy_bits)) +
-    geom_histogram(binwidth = .05, boundary = 0, fill = "#547AA5", colour = "white", linewidth = .2) +
-    labs(x = "Molecule-cluster Shannon entropy (bits)", y = "Number of genes") +
-    theme_fiberseq(base_size = 11)
+```{r molecule-shannon-histogram, fig.width=14, fig.height=6}
+plot_shannon_histogram <- function(d, spec) {
+  pair_of(function(m, lab, hl) {
+    p <- ggplot(d[is.finite(get(m))], aes(.data[[m]])) +
+      geom_histogram(binwidth = .05, boundary = 0, fill = "#547AA5", colour = "white", linewidth = .2) +
+      labs(x = lab, y = "Number of genes") + theme_fiberseq(base_size = 11)
+    if (!is.null(hl)) p <- p + geom_vline(xintercept = hl, linetype = 2, colour = "#888888")
+    p
+  }, spec, paste(spec$name, "distribution"))
 }
-p <- plot_shannon_histogram(molecule_valid)
-save_molecule_pdf(p, "07_shannon_entropy_histogram.pdf")
+p <- plot_shannon_histogram(molecule_valid, MOLECULE_SPEC)
+save_molecule_pdf(p, "07_shannon_entropy_histogram.pdf", 14, 6)
 p
 ```
 
@@ -840,7 +846,7 @@ The approach is adapted from de Langen et al. (Pol II atlas), who use Gini-Simps
 
 Input:
 
-  - Cluster counts and proportions: `LCL_project/entropy/molecule_cluster_entropy/k10_n1/cluster_proportions.tsv` and `gene_molecule_cluster_entropy.tsv` 
+  - Cluster counts and proportions: `LCL_project/entropy/molecule_cluster_entropy/k10_n1_non_consensus/tables/cluster_proportions.tsv` and `gene_molecule_cluster_entropy.tsv`
   
   - cluster assignments:`LCL_project/Pol2/PolII/recurrent_patterns/tables/<group>/<gene>_read_clusters.tsv`
 

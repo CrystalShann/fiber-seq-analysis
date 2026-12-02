@@ -244,8 +244,9 @@ example_labels <- function(g, view, n) c(
 # 3. stream the FiberHMM combined TF footprints of the window (autosomes only) and map
 #    their read names onto the sample-namespaced RIDs
 # 4. put reads, nucleosomes and TF footprints on the TSS-relative axis (to_relative())
-# 5. attach the DNase / GRO-seq / footprint coverage tracks from tss_tracks()
-example_footprints <- function(g, dat) {
+# 5. attach the DNase / GRO-seq / footprint coverage tracks from tss_tracks(), unless
+#    signal_tracks = FALSE (only the read level figure uses them)
+example_footprints <- function(g, dat, signal_tracks = TRUE) {
   region <- GRanges(g$chrom, IRanges(g$tss + EXAMPLE_RANGE[1], g$tss + EXAMPLE_RANGE[2]))
   meta <- as.data.table(dat$rids_df)
   if (anyDuplicated(meta$original_RID)) stop("Combined TF BED lacks sample IDs: ambiguous read names for ", g$gene_name)
@@ -269,7 +270,7 @@ example_footprints <- function(g, dat) {
     d[, `:=`(lo = r$lo, hi = r$hi, size = end0 - start0)][]
   }
   list(reads = relative(meta[, .(RID, start0 = start - 1L, end0 = end)]),
-       nucs = relative(nucs), fp = relative(tf), tracks = tss_tracks(g))
+       nucs = relative(nucs), fp = relative(tf), tracks = if (signal_tracks) tss_tracks(g))
 }
 
 # The EXAMPLE_RANGE window as a region row, TSS-anchored and flipped on the minus strand
@@ -333,7 +334,7 @@ plot_example_m6a <- function(g, dat, rows, output, clustered, show_samples = TRU
   clusters <- levels(rows$cluster)
   sample_colors <- example_sample_colors(rows$sample_name)
   labels <- example_labels(g, if (clustered) "Manhattan / Leiden" else "unclustered", nrow(rows))
-  options <- list(column_title = paste(c(labels, "Top: m6A fraction at observed sites, no smoothing",
+  options <- list(column_title = paste(c(labels, "Top: per-base m6A fraction at observed sites, no smoothing",
                                          X_LABEL), collapse = "\n"),
                   column_title_gp = grid::gpar(fontsize = 10))
   if (!clustered) options$left_annotation <- ComplexHeatmap::rowAnnotation(
@@ -362,9 +363,10 @@ plot_example_m6a <- function(g, dat, rows, output, clustered, show_samples = TRU
 
 # Footprint molecule panels of the same rows, one facet per cluster
 #
-# 1. stack the rows per cluster and choose the cluster / sample bars of this view
+# 1. stack the rows per cluster in the given order (the m6A heatmap's), sample bar left
+#    of the reads, cluster bar right-most
 # 2. cluster_site_profiles() for the per-cluster m6A fraction, restricted to the sites
-#    observed anywhere in the cohort, drawn as the top panel
+#    observed anywhere in the cohort, drawn as the top panel, one bar per base
 # 3. plot_molecules() draws one facet per cluster with the footprint_tracks() intervals
 # 4. stack the two panels, size the figure by the read count and save a PDF
 plot_example_footprints <- function(g, dat, bundle, rows, output, clustered, show_samples = TRUE) {
@@ -373,9 +375,10 @@ plot_example_footprints <- function(g, dat, bundle, rows, output, clustered, sho
   rows <- stack_rows(rows, "cluster")
   cluster_colors <- cluster_id_palette(levels(rows$cluster))
   sample_colors <- example_sample_colors(rows$sample_name)
-  bars <- if (!show_samples) "cluster" else if (clustered) c("cluster", "sample") else "sample"
+  left_bars <- if (show_samples) "sample" else character()
+  right_bars <- if (clustered || !show_samples) "cluster" else character()
   ex <- example_window()
-  lim <- molecule_xlim(ex, length(bars))
+  lim <- molecule_xlim(ex, length(left_bars), length(right_bars))
   breaks <- seq(EXAMPLE_RANGE[1], EXAMPLE_RANGE[2], 250)
 
   profile <- cluster_site_profiles(list(region = region, assignments = rows), dat$met_mat)
@@ -385,8 +388,9 @@ plot_example_footprints <- function(g, dat, bundle, rows, output, clustered, sho
   # unclustered: the single all-reads accessibility track is filled black
   profile_colors <- if (clustered) cluster_colors else setNames("black", levels(rows$cluster))
   top <- plot_group_profile(profile, group_col = "cluster", x_col = "pos", y_col = "met",
-      style = "area", facet_col = "cluster", facet_layout = "grid",
-      colors = profile_colors, fill_colors = profile_colors, coordinates = "relative", region = region,
+      style = "column", layers = list(list(geom = "col", width = 1, colour = NA)),
+      facet_col = "cluster", facet_layout = "grid",
+      fill_colors = profile_colors, coordinates = "relative", region = region,
       labels = list(x = NULL, y = "m6A fraction\n(observed sites)"),
       theme = theme_fiberseq("classic", base_size = 9)) +
     tss_vline() + scale_x_continuous(breaks = breaks) +
@@ -398,7 +402,7 @@ plot_example_footprints <- function(g, dat, bundle, rows, output, clustered, sho
   n <- table(rows$cluster)
   molecules <- plot_molecules(rows, footprint_tracks(bundle), ex, "cluster",
       setNames(sprintf("%s\n(n=%d)", names(n), as.integer(n)), names(n)),
-      bar_cols = bars, bar_palette = c(cluster_colors, sample_colors),
+      bar_cols = left_bars, right_bar_cols = right_bars, bar_palette = c(cluster_colors, sample_colors),
       legend_extra = if (show_samples) names(sample_colors) else NULL,
       track_colors = MOLECULE_TRACK_COLORS[FOOTPRINT_CLASSES],
       breaks = breaks, theme_overrides = list(legend.position = "bottom")) +

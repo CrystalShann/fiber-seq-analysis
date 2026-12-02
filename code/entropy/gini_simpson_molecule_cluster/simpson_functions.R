@@ -11,7 +11,7 @@ PROJECT <- '/project/spott/cshan/fiber-seq'
 CODE <- file.path(PROJECT,'code/entropy/gini_simpson_molecule_cluster')
 OUT <- file.path(PROJECT,'LCL_project/entropy/gini_simpson_molecule_cluster')
 POLII <- file.path(PROJECT,'LCL_project/Pol2/PolII')
-SHANNON <- file.path(PROJECT,'LCL_project/entropy/molecule_cluster_entropy/k10_n1')
+SHANNON <- file.path(PROJECT,'LCL_project/entropy/molecule_cluster_entropy/k10_n1_non_consensus/tables')
 GROUPS <- c('housekeeping','cell_type_specific','not_expressed')
 
 # Feature settings confirmed by the user.

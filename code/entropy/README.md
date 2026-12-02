@@ -27,7 +27,8 @@ full-span cohort (fibers spanning TSS ±1 kb).
 summarized with $H$, $H / \log_2 K$ and $2^H$ (effective number of clusters).
 
 Cluster Manhattan diversity (`diversity/`) uses abundance-weighted mean absolute
-profile differences across consensus Leiden clusters (10 neighbors, resolution 1).
+profile differences across consensus Leiden clusters (15 neighbors, resolution 0.5; set in the
+notebook setup, outputs in `LCL_project/entropy/diversity/consensus_k<K>_n<R>/{tables,plots}`).
 Distances are divided by all 2,001 genomic bases. The pipeline exports this Q as
 `manhattan_between` and the main diversity score as
 `cluster_quadratic_diversity = 1 / (1 - manhattan_between)`.
@@ -45,7 +46,7 @@ sbatch code/entropy/nucleosome/run_entropy.sh --by-cluster
 bash code/Pol2/PolII/run_gene_examples.sh code/entropy/molecule_cluster/molecule_cluster_entropy.R
 # 3. Gini-Simpson + chromatin features (needs 2) -> LCL_project/entropy/gini_simpson_molecule_cluster
 bash code/Pol2/PolII/run_gene_examples.sh code/entropy/gini_simpson_molecule_cluster/simpson_functions.R
-# 4. optional: cluster Manhattan diversity -> LCL_project/entropy/diversity
+# 4. optional: cluster Manhattan diversity -> LCL_project/entropy/diversity/consensus_k<K>_n<R>
 #    tables + feature PDFs: run the chunks of diversity_features.rmd
 #    (compute-gene-diversity recomputes gene_diversity.tsv when missing or RECOMPUTE_DIVERSITY = TRUE)
 # 5. notebook: tables + figures (needs 1-3): run the chunks of entropy_features.rmd

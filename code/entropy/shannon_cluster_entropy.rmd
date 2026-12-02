@@ -1,0 +1,454 @@
+---
+title: "Molecule-cluster Shannon entropy of TSS-centred consensus Leiden clusters"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 2
+---
+
+# Analysis overview
+
+The goal of this analysis is to test how TSS window size and clustering parameters affect the measurement of chromatin-state diversity. Entropy is measured from the proportions of fibers in each gene's consensus Leiden m6A clusters. The current comparison uses 500 bp and 1 kb windows with the same clustering parameters to examine the effect of window size.
+
+**Parameters (both windows)**
+
+  - Clustering: consensus Leiden on the Manhattan k-nearest-neighbour graph of per-base m6A calls, **k = 15 neighbours**, **resolution = 0.5**, consensus of 100 seeds (1-100), tau = 0.5
+
+  - **TSS 1 kb window**: TSS -500 to +500 bp (1,001 bases), `tss_1kb_consensus_k15_n0.5`
+
+  - **TSS 500 bp window**: TSS -250 to +250 bp (501 bases), `tss_500bp_consensus_k15_n0.5`
+
+  - Reads: every fiber spanning the whole window, all 31 LCL samples; TSS = FANTOM5 LCL dominant TSS, else GENCODE v46 canonical; minus-strand genes are shown in transcription direction
+
+  - Genes: 150 PolII example genes (`code/Pol2/PolII/example_gene_list.tsv`); a gene is valid with $>$ 20 assigned fibers and $>$ 1 cluster
+
+**Calculating entropy**
+
+1. For each gene, count the unique assigned fibers in each cluster, pooling across samples. If cluster $k$ contains $n_k$ fibers and $N = \sum_{k=1}^{K} n_k$ is the total across the gene's $K$ observed clusters, its proportion is $p_k = n_k / N$.
+
+2. Calculate Shannon entropy in bits from these cluster proportions:
+
+   $$H = -\sum_{k=1}^{K} p_k \log_2 p_k.$$
+
+   Fibers concentrated in one or a few clusters give lower entropy; fibers spread evenly across many clusters give higher entropy.
+
+| Measure | Role |
+|---|---|
+| Raw entropy $H$ | Primary measure of cluster diversity |
+| Effective states $2^H$ | Intuitive interpretation: 2 versus 10 equally abundant states |
+| Normalized entropy $H / \log_2 K$ | Measure of evenness |
+
+We use raw entropy as the primary measure because it retains the contribution of **how many states are represented**, together with their relative abundance. Normalized entropy divides by the maximum possible entropy for the observed cluster count, so it measures evenness. A promoter with ten equally abundant clusters has more cluster diversity than one with only two: their raw entropies are 3.32 and 1 bit, respectively, but both have normalized entropy of 1. Effective states expresses the same diversity as the number of equally abundant states that would give that entropy, making the difference easier to interpret: ten states versus two.
+
+**What do high and low entropy mean?** Low raw entropy means most fibers belong to one or a few clusters, so a small number of promoter configurations dominate. High raw entropy means fibers are distributed across more clusters and/or more evenly among them, indicating greater diversity of the inferred configurations. Low normalized entropy means cluster abundances are uneven; high normalized entropy means the clusters have similar abundances, even if there are only two clusters.
+
+The top and bottom genes are ranked within each window; there is no universal cutoff for high or low entropy. These scores describe variation across pooled molecules and samples, not the speed at which chromatin changes over time.
+
+```{r setup, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE, error = FALSE, message = FALSE, warning = TRUE)
+suppressPackageStartupMessages({library(data.table); library(ggplot2); library(patchwork)})
+setDTthreads(1L)
+
+PROJECT <- "/project/spott/cshan/fiber-seq"
+knitr::opts_knit$set(root.dir = PROJECT)
+MOLECULE_OUT <- file.path(PROJECT, "LCL_project/entropy/molecule_cluster_entropy")
+CONSENSUS_TABLES <- file.path(PROJECT, "LCL_project/Leiden_manhattan/parameters_test/tables")
+SAVED_DIR <- file.path(PROJECT, "LCL_project/Pol2/PolII/recurrent_patterns/tables")
+
+# clustering settings of both runs, checked against each run's consensus_summary.tsv in load_run()
+K_NEIGHBORS <- 15L
+RESOLUTION <- 0.5
+CONSENSUS_PARTITIONS <- 100L
+CONSENSUS_TAU <- 0.5
+# window = TSS +/- flank bp
+RUNS <- list(
+  tss_1kb = list(name = "tss_1kb_consensus_k15_n0.5", flank = 500L, label = "TSS -500 to +500 bp (1 kb)"),
+  tss_500bp = list(name = "tss_500bp_consensus_k15_n0.5", flank = 250L, label = "TSS -250 to +250 bp (500 bp)"))
+
+source(file.path(PROJECT, "code/parsing_functions/plotting_functions.r"))
+GROUPS <- c("housekeeping", "cell_type_specific", "not_expressed")
+GROUP_LABELS <- c(housekeeping = "Housekeeping", cell_type_specific = "Cell-type-specific",
+                  not_expressed = "Not expressed")
+GROUP_COLORS <- c(housekeeping = "#1B9E77", cell_type_specific = "#D95F02", not_expressed = "#7570B3")
+theme_set(theme_fiberseq(base_size = 11, overrides = list(
+  plot.title = element_text(face = "bold"), plot.caption = element_text(hjust = 0),
+  legend.position = "bottom", strip.background = element_rect(fill = "#F2F2F2", colour = NA))))
+ranking_height <- function(d) max(10, nrow(d) * .13 + 2)
+```
+
+```{r helpers}
+# Entropy tables of one run, checked against its clustering
+#
+# 1. read the run's gene entropy and cluster proportion tables and its consensus summary
+# 2. require the clustering settings above, converged consensus partitions and assignment
+#    files from this run's cluster folder
+# 3. require the entropy read and cluster counts to match the clustering
+# 4. keep the valid genes and add the share of fibers in the largest cluster
+load_run <- function(run) {
+  tables <- file.path(MOLECULE_OUT, run$name, "tables")
+  genes <- fread(file.path(tables, "gene_molecule_cluster_entropy.tsv"))
+  proportions <- fread(file.path(tables, "cluster_proportions.tsv"))
+  consensus <- fread(file.path(CONSENSUS_TABLES, run$name, "consensus_summary.tsv"))
+  stopifnot(!anyDuplicated(genes$gene_name), all(consensus$k == K_NEIGHBORS),
+            all(consensus$resolution == RESOLUTION), all(consensus$n_partitions == CONSENSUS_PARTITIONS),
+            all(consensus$tau == CONSENSUS_TAU), all(consensus$converged),
+            all(dirname(dirname(genes$assignment_file)) == file.path(CONSENSUS_TABLES, run$name)))
+  ci <- match(consensus$gene_name, genes$gene_name)
+  stopifnot(!anyNA(ci), all(genes$n_assigned_reads[ci] == consensus$n_reads),
+            all(genes$n_clusters[ci] == consensus$n_clusters))
+  valid <- genes[status == "valid"]
+  stopifnot(nrow(valid) > 0L, all(valid$group %in% GROUPS))
+  valid <- merge(valid, proportions[, .(largest_cluster = max(proportion)), by = gene_name], by = "gene_name")
+  valid[, group := factor(group, GROUPS)]
+  list(run = run, genes = genes, valid = valid, plots = file.path(MOLECULE_OUT, run$name, "plots"))
+}
+save_run_pdf <- function(r, p, name, width, height)
+  save_figure(p, file.path(r$plots, name), width = width, height = height, device = "pdf", useDingbats = FALSE)
+
+# One metric by category (x = factor column), one jittered point per gene, black diamond = median
+plot_box_by_group <- function(d, metric, x, colors, ylab, title, labels = NULL, hline = NULL) {
+  z <- d[is.finite(get(metric))]
+  s <- z[, .(n_genes = .N, median_value = median(get(metric))), by = x]
+  names_x <- if (is.null(labels)) as.character(s[[x]]) else labels[as.character(s[[x]])]
+  labs_x <- setNames(sprintf("%s\nn = %d genes", names_x, s$n_genes), as.character(s[[x]]))
+  y_range <- range(c(z[[metric]], hline))
+  label_y <- y_range[2] + .05 * diff(y_range)
+  p <- ggplot(z, aes(.data[[x]], .data[[metric]], colour = .data[[x]]))
+  if (!is.null(hline)) p <- p + geom_hline(yintercept = hline, linetype = 2, colour = "#888888")
+  p + geom_boxplot(aes(fill = .data[[x]]), width = .46, outlier.shape = NA, alpha = .15, show.legend = FALSE) +
+    geom_point(position = position_jitter(width = .13, seed = 12), size = 1.8, alpha = .65, show.legend = FALSE) +
+    geom_point(data = s, aes(.data[[x]], median_value), inherit.aes = FALSE, shape = 18, size = 4) +
+    geom_text(data = s, aes(.data[[x]], label_y, label = sprintf("Median %.4f", median_value)),
+              inherit.aes = FALSE, size = 3.6) +
+    scale_colour_manual(values = colors) + scale_fill_manual(values = colors) +
+    scale_x_discrete(labels = labs_x) +
+    labs(x = NULL, y = ylab, title = title)
+}
+
+# Raw (left) and normalized (right) versions of a figure; the spec names both columns, their
+# axis labels, their maxima (dashed line, NULL = none) and the subtitle
+MOLECULE_SPEC <- list(name = "Molecule-cluster entropy",
+  raw = "shannon_entropy_bits", raw_label = "Molecule-cluster Shannon entropy (bits)", raw_max = NULL,
+  normalized = "normalized_entropy", normalized_label = "Normalized molecule-cluster entropy",
+  normalized_max = 1,
+  subtitle = "Left: raw Shannon entropy H (bits)  |  Right: normalized entropy H / log2(K), K = number of clusters")
+pair_panels <- function(raw, normalized, spec, title) {
+  (raw + labs(title = "Raw")) + (normalized + labs(title = "Normalized")) +
+    plot_layout(guides = "collect") +
+    plot_annotation(title = title, subtitle = spec$subtitle,
+                    theme = theme(plot.title = element_text(face = "bold"))) &
+    theme(legend.position = "bottom")
+}
+pair_of <- function(panel, spec, title)
+  pair_panels(panel(spec$raw, spec$raw_label, spec$raw_max),
+              panel(spec$normalized, spec$normalized_label, spec$normalized_max), spec, title)
+group_colour <- scale_colour_manual(values = GROUP_COLORS, breaks = GROUPS, labels = GROUP_LABELS,
+                                    name = "Gene group")
+
+# 01: entropy by gene group
+plot_group_pair <- function(d, spec) {
+  z <- copy(d)[, group := factor(group, GROUPS)]
+  pair_of(function(m, lab, hl) plot_box_by_group(z, m, "group", GROUP_COLORS, lab, NULL,
+            labels = GROUP_LABELS, hline = hl), spec, paste(spec$name, "by gene group"))
+}
+# 05: gene ranking, each panel has its own gene order, highest at the top
+plot_ranking_pair <- function(d, spec) {
+  pair_of(function(m, lab, hl) {
+    z <- d[is.finite(get(m))][order(get(m), gene_name)]
+    z[, gene := factor(gene_name, levels = gene_name)]
+    ggplot(z, aes(.data[[m]], gene, colour = group)) + geom_point(size = 1.6) + group_colour +
+      labs(x = lab, y = NULL) + theme(axis.text.y = element_text(size = 6))
+  }, spec, paste0(spec$name, ": gene ranking"))
+}
+# 06: raw and normalized entropy against the number of clusters
+plot_entropy_vs_cluster_number <- function(d) {
+  long <- melt(d, id.vars = c("gene_name", "group", "n_clusters", "n_assigned_reads"),
+               measure.vars = c("shannon_entropy_bits", "normalized_entropy"),
+               variable.name = "metric", value.name = "entropy")
+  long <- long[is.finite(entropy)]
+  ggplot(long, aes(n_clusters, entropy, colour = group)) + geom_point(alpha = .7, size = 2) +
+    facet_wrap(~ metric, scales = "free_y", labeller = as_labeller(c(
+      shannon_entropy_bits = "Shannon entropy (bits)", normalized_entropy = "Normalized entropy"))) +
+    scale_colour_manual(values = GROUP_COLORS, labels = GROUP_LABELS, name = "Gene group") +
+    labs(x = "number of clusters", y = "Molecule-cluster entropy") +
+    theme_fiberseq(base_size = 11) + theme(legend.position = "bottom")
+}
+# 08: number of genes per cluster count in each gene group
+plot_cluster_number_by_group <- function(d) {
+  z <- d[, .N, by = .(group, n_clusters)]
+  ggplot(z, aes(factor(n_clusters, levels = seq_len(max(n_clusters))), N, fill = group)) +
+    geom_col(position = position_dodge(preserve = "single"), width = .8) +
+    scale_x_discrete(drop = FALSE) +
+    scale_fill_manual(values = GROUP_COLORS, breaks = GROUPS, labels = GROUP_LABELS, name = "Gene group") +
+    labs(x = "Number of clusters", y = "Number of genes", title = "Number of clusters by gene group") +
+    theme(legend.position = "bottom")
+}
+
+# The n highest and n lowest valid genes by raw and by normalized entropy (ties by gene name)
+METRIC_NAMES <- c(shannon_entropy_bits = "raw", normalized_entropy = "normalized")
+entropy_extremes <- function(r, n = 3L) {
+  rbindlist(lapply(names(METRIC_NAMES), function(m) {
+    z <- r$valid[is.finite(get(m))]
+    rbind(z[order(-get(m), gene_name)][seq_len(n)][, `:=`(side = "highest", rank = seq_len(n))],
+          z[order(get(m), gene_name)][seq_len(n)][, `:=`(side = "lowest", rank = seq_len(n))])[, metric := m]
+  }))
+}
+extremes_table <- function(x, caption)
+  knitr::kable(x[, .(Side = side, Rank = rank, Gene = gene_name,
+                     Group = GROUP_LABELS[as.character(group)], Clusters = n_clusters,
+                     Fibers = n_assigned_reads, `Raw H (bits)` = shannon_entropy_bits,
+                     `Normalized H` = normalized_entropy, `Effective states` = effective_states,
+                     `Largest cluster` = largest_cluster)],
+               digits = c(0, 0, 0, 0, 0, 0, 3, 3, 2, 2), row.names = FALSE,
+               format = "html", caption = caption)
+```
+
+```{r example-setup}
+# PolII plotting functions for the m6A heatmaps; rtracklayer needs the project's libcurl first
+pol2 <- new.env(parent = globalenv())
+dyn.load(file.path(PROJECT, "../envs/dimelo/lib/libcurl.so.4"), local = FALSE)
+source(file.path(PROJECT, "code/Pol2/PolII/pol2_pausing_functions.r"), local = pol2)
+# save each heatmap PDF and also draw it on the current device (inline in RStudio, chunk figure when knitting)
+pol2$save_figure <- function(plot, path, ..., draw = NULL) {
+  save_figure(plot, path, ..., draw = draw)
+  if (is.null(draw)) print(plot) else draw(plot)
+  invisible(path)
+}
+samples <- as.data.frame(fread(pol2$SAMPLES)[, .(sample_name, fire_dir)])
+
+# m6A matrix and heatmap rows of one gene in one run, loaded once per run and gene
+#
+# 1. TSS, strand and TSS source of the saved PolII region; window = TSS +/- the run's flank
+# 2. assemble_region_m6a() for every fiber spanning the window, as consensus_cluster_genes.R
+# 3. the run's cluster assignments in their saved heatmap order (clustered_row: cluster, then
+#    sample, start and read ID); the fibers must be exactly the assembled ones
+example_cache <- new.env()
+example_data <- function(r, gene) {
+  key <- paste(r$run$name, gene)
+  if (is.null(example_cache[[key]])) {
+    x <- r$genes[gene_name == gene]
+    flank <- r$run$flank
+    region <- readRDS(file.path(SAVED_DIR, x$group, paste0(gene, "_clustering.rds")))$region
+    region <- transform(region, start = tss - flank - 1L, end = tss + flank,
+                        analysis_start = tss - flank, analysis_end = tss + flank)
+    dat <- assemble_region_m6a(samples, region, full_span = TRUE,
+                               positions = seq(region$analysis_start, region$analysis_end))
+    a <- fread(x$assignment_file, colClasses = c(RID = "character", cluster = "character"))[order(clustered_row)]
+    stopifnot(nrow(a) == x$n_assigned_reads, !anyDuplicated(a$RID), setequal(a$RID, dat$rids_df$RID))
+    example_cache[[key]] <- list(dat = dat,
+      rows = pol2$example_rows(a$RID, dat$rids_df, factor(a$cluster, levels = unique(a$cluster))),
+      g = data.table(group = x$group, chrom = region$chr, tss = region$tss, strand = region$strand,
+                     tss_source = region$tss_source))
+  }
+  example_cache[[key]]
+}
+
+# Consensus-clustered m6A heatmap of one extreme gene, saved to <run>/plots/examples/
+plot_entropy_example <- function(r, x) {
+  e <- example_data(r, x$gene_name)
+  pol2$EXAMPLE_RANGE <- c(-r$run$flank, r$run$flank)
+  label <- copy(e$g)[, gene_name := sprintf(
+    "%s: %s %s entropy #%d (H = %.3f bits, normalized = %.3f, K = %d)\nconsensus Leiden k = %d, resolution = %g",
+    x$gene_name, x$side, METRIC_NAMES[[x$metric]], x$rank, x$shannon_entropy_bits,
+    x$normalized_entropy, x$n_clusters, K_NEIGHBORS, RESOLUTION)]
+  path <- file.path(r$plots, "examples", sprintf("%s_%s_%d_%s_m6a.pdf", x$side, METRIC_NAMES[[x$metric]],
+                                                 x$rank, x$gene_name))
+  pol2$plot_example_m6a(label, e$dat, e$rows, path, clustered = TRUE)
+}
+plot_extremes <- function(r, x, metric, side) {
+  for (i in which(x$metric == metric & x$side == side)) plot_entropy_example(r, x[i])
+}
+```
+
+---
+
+# TSS 1 kb window (TSS -500 to +500 bp)
+
+Every fiber spanning TSS -500 to +500 bp, consensus Leiden with k = 15 neighbours and resolution 0.5. Tables: `LCL_project/entropy/molecule_cluster_entropy/tss_1kb_consensus_k15_n0.5/tables/`; figures in its `plots/`.
+
+```{r tss1kb-data, results='asis'}
+r1 <- load_run(RUNS$tss_1kb)
+cat(sprintf("%d of %d genes are valid; excluded: %s\n\n", nrow(r1$valid), nrow(r1$genes),
+            paste(r1$genes[status != "valid", sprintf("%s (%d fibers, %d cluster%s)", gene_name,
+              n_assigned_reads, n_clusters, ifelse(n_clusters == 1L, "", "s"))], collapse = ", ")))
+```
+
+## 01. Entropy by gene group
+
+Each point is one gene, black diamond = median. Left: raw entropy, right: normalized entropy
+
+```{r tss1kb-01, out.width="100%", fig.width=15, fig.height=6.5}
+p <- plot_group_pair(r1$valid, MOLECULE_SPEC)
+save_run_pdf(r1, p, "01_gene_group_entropy.pdf", 15, 6.5)
+p
+```
+
+## 05. Gene ranking by raw and normalized entropy
+
+Highest entropy at the top; each panel has its own gene order
+
+```{r tss1kb-05, out.width="100%", fig.width=12, fig.height=ranking_height(r1$valid)}
+p <- plot_ranking_pair(r1$valid, MOLECULE_SPEC)
+save_run_pdf(r1, p, "05_entropy_ranking.pdf", 12, ranking_height(r1$valid))
+p
+```
+
+## 06. Entropy by the number of clusters
+
+```{r tss1kb-06, out.width="100%", fig.width=11, fig.height=6}
+p <- plot_entropy_vs_cluster_number(r1$valid)
+save_run_pdf(r1, p, "06_entropy_vs_cluster_number.pdf", 11, 6)
+p
+```
+
+## 08. Number of clusters by gene group
+
+```{r tss1kb-08, fig.width=8.5, fig.height=6.5}
+p <- plot_cluster_number_by_group(r1$valid)
+save_run_pdf(r1, p, "08_cluster_number_by_group.pdf", 8.5, 6.5)
+p
+```
+
+## Top 3 and bottom 3 genes: 1 kb window
+
+Each table shows the three highest and three lowest valid genes for its ranking metric, with both entropy scores and effective states ($2^H$) alongside them. Rank 1 is the highest or lowest within its side; ties are broken by gene name. `Largest cluster` is the fraction of the gene's fibers in its largest cluster.
+
+### Ranked by raw entropy
+
+```{r tss1kb-extremes, results='asis'}
+x1 <- entropy_extremes(r1)
+extremes_table(x1[metric == "shannon_entropy_bits"],
+               "1 kb window: top and bottom genes by raw entropy")
+```
+
+### Ranked by normalized entropy
+
+```{r tss1kb-extremes-normalized, results='asis'}
+extremes_table(x1[metric == "normalized_entropy"],
+               "1 kb window: top and bottom genes by normalized entropy")
+```
+
+## m6A heatmaps: 1 kb window
+
+Consensus-clustered m6A heatmaps: one row per fiber, ordered by cluster, then sample, start and read ID; black = m6A call; top tracks = per-base m6A fraction of each cluster at observed sites, no smoothing. PDFs in `tss_1kb_consensus_k15_n0.5/plots/examples/`
+
+### Highest raw entropy
+
+```{r tss1kb-highest-raw, out.width="100%", fig.width=10, fig.height=9}
+plot_extremes(r1, x1, "shannon_entropy_bits", "highest")
+```
+
+### Lowest raw entropy
+
+```{r tss1kb-lowest-raw, out.width="100%", fig.width=10, fig.height=9}
+plot_extremes(r1, x1, "shannon_entropy_bits", "lowest")
+```
+
+### Highest normalized entropy
+
+```{r tss1kb-highest-normalized, out.width="100%", fig.width=10, fig.height=9}
+plot_extremes(r1, x1, "normalized_entropy", "highest")
+```
+
+### Lowest normalized entropy
+
+```{r tss1kb-lowest-normalized, out.width="100%", fig.width=10, fig.height=9}
+plot_extremes(r1, x1, "normalized_entropy", "lowest")
+```
+
+---
+
+# TSS 500 bp window (TSS -250 to +250 bp)
+
+Every fiber spanning TSS -250 to +250 bp, consensus Leiden with the same parameters: k = 15 neighbours and resolution 0.5. Tables: `LCL_project/entropy/molecule_cluster_entropy/tss_500bp_consensus_k15_n0.5/tables/`; figures in its `plots/`.
+
+```{r tss500bp-data, results='asis'}
+r2 <- load_run(RUNS$tss_500bp)
+cat(sprintf("%d of %d genes are valid; excluded: %s\n\n", nrow(r2$valid), nrow(r2$genes),
+            paste(r2$genes[status != "valid", sprintf("%s (%d fibers, %d cluster%s)", gene_name,
+              n_assigned_reads, n_clusters, ifelse(n_clusters == 1L, "", "s"))], collapse = ", ")))
+```
+
+## 01. Entropy by gene group
+
+Each point is one gene, black diamond = median. Left: raw entropy, right: normalized entropy
+
+```{r tss500bp-01, out.width="100%", fig.width=15, fig.height=6.5}
+p <- plot_group_pair(r2$valid, MOLECULE_SPEC)
+save_run_pdf(r2, p, "01_gene_group_entropy.pdf", 15, 6.5)
+p
+```
+
+## 05. Gene ranking by raw and normalized entropy
+
+Highest entropy at the top; each panel has its own gene order
+
+```{r tss500bp-05, out.width="100%", fig.width=12, fig.height=ranking_height(r2$valid)}
+p <- plot_ranking_pair(r2$valid, MOLECULE_SPEC)
+save_run_pdf(r2, p, "05_entropy_ranking.pdf", 12, ranking_height(r2$valid))
+p
+```
+
+## 06. Entropy by the number of clusters
+
+```{r tss500bp-06, out.width="100%", fig.width=11, fig.height=6}
+p <- plot_entropy_vs_cluster_number(r2$valid)
+save_run_pdf(r2, p, "06_entropy_vs_cluster_number.pdf", 11, 6)
+p
+```
+
+## 08. Number of clusters by gene group
+
+```{r tss500bp-08, fig.width=8.5, fig.height=6.5}
+p <- plot_cluster_number_by_group(r2$valid)
+save_run_pdf(r2, p, "08_cluster_number_by_group.pdf", 8.5, 6.5)
+p
+```
+
+## Top 3 and bottom 3 genes: 500 bp window
+
+Each table shows the three highest and three lowest valid genes for its ranking metric, with both entropy scores and effective states ($2^H$) alongside them. Rank 1 is the highest or lowest within its side; ties are broken by gene name. `Largest cluster` is the fraction of the gene's fibers in its largest cluster.
+
+### Ranked by raw entropy
+
+```{r tss500bp-extremes, results='asis'}
+x2 <- entropy_extremes(r2)
+extremes_table(x2[metric == "shannon_entropy_bits"],
+               "500 bp window: top and bottom genes by raw entropy")
+```
+
+### Ranked by normalized entropy
+
+```{r tss500bp-extremes-normalized, results='asis'}
+extremes_table(x2[metric == "normalized_entropy"],
+               "500 bp window: top and bottom genes by normalized entropy")
+```
+
+## m6A heatmaps: 500 bp window
+
+Consensus-clustered m6A heatmaps, drawn as above. PDFs in `tss_500bp_consensus_k15_n0.5/plots/examples/`
+
+### Highest raw entropy
+
+```{r tss500bp-highest-raw, out.width="100%", fig.width=10, fig.height=9}
+plot_extremes(r2, x2, "shannon_entropy_bits", "highest")
+```
+
+### Lowest raw entropy
+
+```{r tss500bp-lowest-raw, out.width="100%", fig.width=10, fig.height=9}
+plot_extremes(r2, x2, "shannon_entropy_bits", "lowest")
+```
+
+### Highest normalized entropy
+
+```{r tss500bp-highest-normalized, out.width="100%", fig.width=10, fig.height=9}
+plot_extremes(r2, x2, "normalized_entropy", "highest")
+```
+
+### Lowest normalized entropy
+
+```{r tss500bp-lowest-normalized, out.width="100%", fig.width=10, fig.height=9}
+plot_extremes(r2, x2, "normalized_entropy", "lowest")
+```

@@ -10,8 +10,7 @@ suppressPackageStartupMessages({library(ggplot2); library(data.table)})
 # Settings: input paths, output folder and clustering parameters
 ########
 
-# 1. Point to the PINTS TSS calls, the 31-sample LCL table, chromosome sizes
-#    and the GRO-cap bigWig list (inputs.tsv).
+# 1. Point to the PINTS TSS calls, the 31-sample LCL table and chromosome sizes.
 # 2. Set the output folder (clustering_results).
 # 3. Set the parameters: 5,000 reads per class, seed, k = 15 neighbours,
 #    Leiden resolution 0.5, 100 consensus partitions, tau 0.5, at most 10 rounds.
@@ -23,7 +22,6 @@ tss_config <- function() list(
   output = file.path(ROOT, 'LCL_project/divergent_tss_enhancer/clustering_results'),
   samples = '/project/spott/1_Shared_projects/LCL_Fiber_seq/Data/LCL_sample_metatable_merged_samples_31samples.csv',
   sizes = '/project/spott/cshan/annotations/hg38.chrom.sizes',
-  inputs = file.path(ROOT, 'code/divergent_tss_enhancer/inputs.tsv'),
   n = 5000L, seed = 1L, k = 15L, resolution = 0.5, partitions = 100L,
   tau = 0.5, max_rounds = 10L, orient_strand = TRUE)
 
@@ -189,63 +187,14 @@ tss_site_m6a <- function(regions, samples, result) {
 }
 
 ########
-# GRO-cap signal, TSS marks and nucleosome occupancy for the sampled windows
+# Nucleosome occupancy for sampled windows; retain strand orientation.
 ########
-
-# 1. For each window with sampled reads, read the plus- and minus-strand
-#    GRO-cap signal and add it to that class's running total.
-# 2. Record the window's own major TSS(s) and every PINTS bidirectional-peak
-#    major TSS that falls inside it.
-# 3. Count, per bp, how many bidirectional peaks cover the window.
-# 4. Read the fibertools nucleosome calls of the sampled reads (all sizes)
-#    and mark the bases each nucleosome covers, one row per read.
-# 5. When orienting, flip minus-strand windows: every track is reversed,
-#    offsets change sign and the GRO-cap strands swap (+ = sense).
-# 6. Return mean GRO-cap / peak profiles per class, the TSS marks, the
-#    reads x bp nucleosome matrix and the number of windows per class.
 tss_annotations <- function(regions, samples, assignments, cfg) {
   used <- regions[regions$region_id %in% assignments$region_id, ]
-  inputs <- fread(cfg$inputs, data.table=FALSE)
-  bw <- setNames(lapply(c('+','-'),function(s) rtracklayer::BigWigFile(inputs$source_path[inputs$strand==s])),c('+','-'))
-  bid <- fread(file.path(cfg$pints,'GM12878_GROcap_GRCh38_1_bidirectional_peaks.bed'),header=FALSE,data.table=FALSE)
-  bg <- GenomicRanges::GRanges(bid$V1,IRanges::IRanges(bid$V2+1L,bid$V3))
-  sums <- list(); markers <- list()
   nuc <- matrix(0,nrow(assignments),1000,dimnames=list(assignments$RID,as.character(-500:499)))
   for (i in seq_len(nrow(used))) {
     r <- used[i,,drop=FALSE]; cl <- r$class
     flip <- isTRUE(cfg$orient_strand) && r$tss_strand=='-'
-    o <- function(v) if (flip) rev(v) else v
-    sign <- if (flip) -1L else 1L
-    if (is.null(sums[[cl]])) sums[[cl]] <- list(n=0,plus=numeric(1000),minus=numeric(1000),peaks=numeric(1000))
-    sums[[cl]]$n <- sums[[cl]]$n+1
-    query <- GenomicRanges::GRanges(r$chr,IRanges::IRanges(r$analysis_start,r$analysis_end))
-    for (strand in c('+','-')) {
-      signal <- rtracklayer::import(bw[[strand]],which=query,as='GRanges')
-      v <- numeric(1000)
-      if (length(signal)) for (j in seq_along(signal)) {
-        lo <- max(1L, BiocGenerics::start(signal)[j]-r$start)
-        hi <- min(1000L,BiocGenerics::end(signal)[j]-r$start)
-        v[lo:hi] <- abs(signal$score[j])
-      }
-      key <- if (strand=='+') 'plus' else 'minus'
-      shown <- if (flip) setdiff(c('+','-'),strand) else strand
-      shown_key <- if (shown=='+') 'plus' else 'minus'
-      sums[[cl]][[shown_key]] <- sums[[cl]][[shown_key]]+o(v)
-      major <- r[[key]]
-      if (!is.na(major)) markers[[length(markers)+1L]] <- data.frame(class=cl,strand=shown,pos=sign*(major-r$center),kind='Focal major TSS',region_id=r$region_id)
-    }
-    hits <- S4Vectors::subjectHits(GenomicRanges::findOverlaps(query,bg))
-    v <- numeric(1000)
-    for (j in hits) {
-      lo <- max(1L,bid$V2[j]-r$start+1L); hi <- min(1000L,bid$V3[j]-r$start)
-      v[lo:hi] <- v[lo:hi]+1
-      for (strand in c('+','-')) {
-        pos <- sign*(bid[j,if(strand=='+') 5 else 6]-r$center)
-        shown <- if (flip) setdiff(c('+','-'),strand) else strand
-        if (pos>= -500 && pos<500) markers[[length(markers)+1L]] <- data.frame(class=cl,strand=shown,pos=pos,kind='All bidirectional major TSSs',region_id=r$region_id)
-      }
-    }
-    sums[[cl]]$peaks <- sums[[cl]]$peaks+o(v)
     ix <- which(assignments$region_id==r$region_id)
     a <- assignments[ix,,drop=FALSE]; a$RID <- a$molecule_id
     ss <- samples[samples$sample_name %in% a$sample_name,,drop=FALSE]
@@ -257,51 +206,20 @@ tss_annotations <- function(regions, samples, assignments, cfg) {
     }
     if (i%%100==0) message('Annotated ',i,'/',nrow(used),' contributing loci')
   }
-  profile <- dplyr::bind_rows(lapply(names(sums),function(cl) {
-    x <- sums[[cl]]
-    dplyr::bind_rows(lapply(c('plus','minus','peaks'),function(track)
-      data.frame(class=cl,pos=-500:499,track=track,value=x[[track]]/x$n)))
-  }))
-  list(profiles=profile,markers=dplyr::bind_rows(markers),nucleosomes=nuc,
-       n_loci=vapply(sums,`[[`,numeric(1),'n'))
+  list(nucleosomes=nuc, n_loci=table(used$class))
 }
 
 ########
 # Draw and save all figures as PDFs
 ########
 
-# 1. pooled_tss_grocap.pdf: TSS marks per 25 bp, bidirectional-peak coverage
-#    and mean GRO-cap signal, divergent vs unidirectional.
-# 2. cluster_profiles_composition.pdf: one row per cluster with the per-bp m6A
-#    (cluster colour) over nucleosome occupancy (grey), plus bars of the
-#    sample and TSS-class mix in that cluster (Leiden profile layout).
-# 3. cluster_composition.pdf: fraction of each class's reads in each cluster.
-# 4. sampled_read_heatmaps.pdf: Leiden per-bp m6A heatmap of all sampled
-#    reads, both classes together, split and labelled by cluster, with
-#    per-cluster m6A profiles on top.
-# 5. Return the per-cluster profile table.
+# Save cluster profiles, class composition and sampled-read heatmaps.
 tss_plots <- function(result, ann, composition, output) {
   colors <- cluster_id_palette(levels(result$assignments$cluster))
   x_label <- if (isTRUE(result$params$orient_strand))
     'Position relative to TSS / pair centre (bp); minus-strand TSSs flipped' else
     'Position relative to window centre (bp)'
-  strand_colors <- c('+'='#0072B2','-'='#D55E00')
   theme_set(theme_bw(base_size=11))
-  guide <- geom_vline(xintercept=0,linetype=3,color='grey50')
-  marker <- ann$markers
-  marker$bin <- floor((marker$pos+500)/25)*25-487.5
-  m <- as.data.table(marker)[,.(value=.N),by=.(class,strand,kind,bin)]
-  m$value <- m$value/ann$n_loci[m$class]
-  p1 <- ggplot(m,aes(bin,value,color=strand))+geom_line()+guide+
-    facet_grid(kind~class)+scale_color_manual(values=strand_colors)+
-    labs(x=NULL,y='Major TSSs / locus / 25 bp',color='Strand')+coord_cartesian(xlim=c(-500,500))
-  p2 <- ggplot(subset(ann$profiles,track=='peaks'),aes(pos,value))+geom_area(fill='grey65')+
-    guide+facet_wrap(~class,nrow=1)+labs(x=NULL,y='Bidirectional intervals / locus')
-  signals <- subset(ann$profiles,track!='peaks'); signals$strand <- ifelse(signals$track=='plus','+','-')
-  p3 <- ggplot(signals,aes(pos,value,color=strand))+geom_line()+guide+
-    facet_grid(strand~class)+scale_color_manual(values=strand_colors)+
-    labs(x=x_label,y='Mean GRO-cap signal',color='Strand')
-  ggplot2::ggsave(file.path(output,'pooled_tss_grocap.pdf'),cowplot::plot_grid(p1,p2,p3,ncol=1,rel_heights=c(2,1,2)),width=12,height=12)
   a <- result$assignments
   # Leiden plot_fiberseq_profiles() layout, both classes pooled: per-bp m6A
   # (cluster colour) over nucleosome occupancy, then sample / TSS-class bars.
@@ -404,7 +322,7 @@ tss_self_test <- function() {
 # Run the whole pipeline: sample, cluster, annotate, save, plot
 ########
 
-# 1. Load libcurl for rtracklayer and run the self-test.
+# 1. Run coordinate, orientation and sampling checks.
 # 2. Build the windows and read the sample table; --pilot keeps 6 windows
 #    per class and 20 reads per class.
 # 3. Sample the reads (tss_sample()) and check 5,000 per class, unique IDs.
@@ -412,15 +330,11 @@ tss_self_test <- function() {
 #    minus-strand TSS reads flipped first (orient_strand).
 # 5. Copy the read details into the assignments; if consensus did not
 #    converge, save clustering.rds and stop.
-# 6. Add per-bp m6A (tss_site_m6a()) and the GRO-cap / nucleosome
-#    annotations (tss_annotations()); count reads per class x cluster.
+# 6. Add per-bp m6A and nucleosome occupancy; count reads per class x cluster.
 # 7. Pilot: draw the figures into a temporary folder, then delete it.
 #    Full run: save clustering.rds, read_assignments.tsv and
 #    cluster_composition.tsv in tables/, figures in plots/.
 tss_main <- function(pilot=FALSE,cfg=tss_config()) {
-  # Match the existing PolII workflow's libcurl setup for rtracklayer.
-  dyn.load('/project/spott/cshan/envs/dimelo/lib/libcurl.so.4', local=FALSE)
-  stopifnot(requireNamespace('rtracklayer',quietly=TRUE))
   data.table::setDTthreads(1L); tss_self_test()
   regions <- tss_regions(cfg); samples <- read.csv(cfg$samples,stringsAsFactors=FALSE)
   if(pilot) {cfg$n<-20L; regions<-dplyr::bind_rows(lapply(split(regions,regions$class),head,6L))}
