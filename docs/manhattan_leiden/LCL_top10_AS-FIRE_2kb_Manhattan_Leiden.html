@@ -1384,151 +1384,115 @@ if (!file.exists(validation_file)) validation_file &lt;- file.path(output_dir, &
 knitr::kable(data.table::fread(validation_file))</code></pre>
 <table>
 <colgroup>
-<col width="25%" />
-<col width="2%" />
-<col width="6%" />
-<col width="4%" />
+<col width="28%" />
 <col width="5%" />
-<col width="6%" />
+<col width="7%" />
+<col width="14%" />
 <col width="21%" />
-<col width="12%" />
-<col width="7%" />
-<col width="7%" />
+<col width="14%" />
+<col width="9%" />
 </colgroup>
 <thead>
 <tr class="header">
 <th align="left">region_id</th>
-<th align="right">rank</th>
-<th align="left">focal_snp</th>
 <th align="right">n_reads</th>
-<th align="right">n_samples</th>
 <th align="right">n_clusters</th>
-<th align="left">main_haplotype_assignments_identical</th>
-<th align="right">n_unresolved_plotted</th>
-<th align="right">n_ref_reads</th>
-<th align="right">n_alt_reads</th>
+<th align="left">assignments_unchanged</th>
+<th align="left">original_result_md5</th>
+<th align="right">nucleosome_footprints</th>
+<th align="right">tf_footprints</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
 <td align="left">rank01_rs12470189_chr2_119290945_119291178</td>
-<td align="right">1</td>
-<td align="left">rs12470189</td>
 <td align="right">255</td>
-<td align="right">15</td>
 <td align="right">2</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">114</td>
-<td align="right">141</td>
+<td align="left">2d07b7d88eae60693da1e56309cb300a</td>
+<td align="right">1183</td>
+<td align="right">659</td>
 </tr>
 <tr class="even">
 <td align="left">rank02_rs2236610_chr21_34688259_34688428</td>
-<td align="right">2</td>
-<td align="left">rs2236610</td>
 <td align="right">272</td>
-<td align="right">14</td>
 <td align="right">4</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">130</td>
-<td align="right">142</td>
+<td align="left">e7ba946333408d4afaaa0da76320b00c</td>
+<td align="right">1264</td>
+<td align="right">785</td>
 </tr>
 <tr class="odd">
 <td align="left">rank03_rs4061832_chr3_98334086_98334294</td>
-<td align="right">3</td>
-<td align="left">rs4061832</td>
 <td align="right">314</td>
-<td align="right">12</td>
 <td align="right">4</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">166</td>
-<td align="right">148</td>
+<td align="left">1105a3ebec922fa3b49e41eb743afa2e</td>
+<td align="right">1363</td>
+<td align="right">939</td>
 </tr>
 <tr class="even">
 <td align="left">rank04_rs170738_chr5_55421001_55421578</td>
-<td align="right">4</td>
-<td align="left">rs170738</td>
 <td align="right">323</td>
-<td align="right">14</td>
 <td align="right">4</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">167</td>
-<td align="right">156</td>
+<td align="left">bb33c22e81adb2e1897b6d4bf1447e45</td>
+<td align="right">1282</td>
+<td align="right">1199</td>
 </tr>
 <tr class="odd">
 <td align="left">rank05_rs1457288_chr8_109521517_109521780</td>
-<td align="right">5</td>
-<td align="left">rs1457288</td>
 <td align="right">296</td>
-<td align="right">16</td>
 <td align="right">5</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">162</td>
-<td align="right">134</td>
+<td align="left">559886ee74a5521c77c6a06bb14cd7c9</td>
+<td align="right">1050</td>
+<td align="right">1097</td>
 </tr>
 <tr class="even">
 <td align="left">rank06_rs10826861_chr10_30751957_30752154</td>
-<td align="right">6</td>
-<td align="left">rs10826861</td>
 <td align="right">249</td>
-<td align="right">15</td>
 <td align="right">4</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">121</td>
-<td align="right">128</td>
+<td align="left">e72220568d6df7c6ae1949de03f1f044</td>
+<td align="right">1364</td>
+<td align="right">983</td>
 </tr>
 <tr class="odd">
 <td align="left">rank07_rs1999686_chr9_31146879_31147088</td>
-<td align="right">7</td>
-<td align="left">rs1999686</td>
 <td align="right">359</td>
-<td align="right">13</td>
 <td align="right">4</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">184</td>
-<td align="right">175</td>
+<td align="left">93521dfd2e7414a3a5d7bef1c6392c3d</td>
+<td align="right">1126</td>
+<td align="right">998</td>
 </tr>
 <tr class="even">
 <td align="left">rank08_rs12666349_chr7_31688407_31688773</td>
-<td align="right">8</td>
-<td align="left">rs12666349</td>
 <td align="right">288</td>
-<td align="right">11</td>
 <td align="right">4</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">143</td>
-<td align="right">145</td>
+<td align="left">145955654997d6ed72b90a374bd47e8c</td>
+<td align="right">1214</td>
+<td align="right">1011</td>
 </tr>
 <tr class="odd">
 <td align="left">rank09_rs17306827_chr2_173899075_173899320</td>
-<td align="right">9</td>
-<td align="left">rs17306827</td>
 <td align="right">328</td>
-<td align="right">15</td>
 <td align="right">5</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">156</td>
-<td align="right">172</td>
+<td align="left">d043358b41e2b389903891681c31c0f0</td>
+<td align="right">1289</td>
+<td align="right">1766</td>
 </tr>
 <tr class="even">
 <td align="left">rank10_rs2210798_chr6_8481830_8482016</td>
-<td align="right">10</td>
-<td align="left">rs2210798</td>
 <td align="right">319</td>
-<td align="right">13</td>
 <td align="right">3</td>
 <td align="left">TRUE</td>
-<td align="right">0</td>
-<td align="right">164</td>
-<td align="right">155</td>
+<td align="left">842f916c905c912323d95ba71f4fbb04</td>
+<td align="right">1010</td>
+<td align="right">597</td>
 </tr>
 </tbody>
 </table>
@@ -3146,8 +3110,8 @@ local({
           ggplot2::labs(subtitle = &quot;m6A calls and footprint occupancy; all full-span reads&quot;,
             caption = tss_caption),
         width = 10, height = 1.4 * result$n_clusters + 2.5, limitsize = FALSE)
-      heatmap &lt;- plot_read_heatmap(result, region, sample_colors,
-        include_haplotype = FALSE, variants = NULL, show_cluster_profiles = TRUE)
+      heatmap &lt;- plot_m6a_read_figure(result, region = region, sample_colors = sample_colors,
+        include_haplotype = FALSE, variants = NULL, profiles = &quot;groups&quot;)$heatmap
       grDevices::pdf(file.path(plot_dir, &quot;heatmap_m6a_footprints.pdf&quot;),
         width = 14, height = 11 + 0.55 * result$n_clusters)
       tryCatch({
@@ -119274,42 +119238,40 @@ delta
 ## tzcode source: system (glibc)
 ## 
 ## attached base packages:
-## [1] stats4    stats     graphics  grDevices utils     datasets  methods  
-## [8] base     
+## [1] stats     graphics  grDevices utils     datasets  methods   base     
 ## 
 ## other attached packages:
-## [1] GenomicRanges_1.58.0 GenomeInfoDb_1.42.3  IRanges_2.40.1      
-## [4] S4Vectors_0.44.0     BiocGenerics_0.52.0  dplyr_1.2.1         
+## [1] dplyr_1.2.1
 ## 
 ## loaded via a namespace (and not attached):
-##  [1] tidyselect_1.2.1        farver_2.1.2            Biostrings_2.74.1      
-##  [4] S7_0.2.2                bitops_1.0-9            fastmap_1.2.0          
-##  [7] digest_0.6.39           lifecycle_1.0.5         cluster_2.1.8.3        
-## [10] Cairo_1.7-0             magrittr_2.0.5          compiler_4.4.1         
-## [13] rlang_1.2.0             sass_0.4.10             tools_4.4.1            
-## [16] igraph_2.3.3            yaml_2.3.12             data.table_1.18.4      
-## [19] knitr_1.50              labeling_0.4.3          plyr_1.8.9             
-## [22] RColorBrewer_1.1-3      BiocParallel_1.40.2     withr_3.0.2            
-## [25] grid_4.4.1              colorspace_2.1-1        ggplot2_4.0.3          
-## [28] scales_1.4.0            iterators_1.0.14        dichromat_2.0-1        
-## [31] cli_3.6.6               rmarkdown_2.29          crayon_1.5.3           
-## [34] ragg_1.4.0              generics_0.1.4          httr_1.4.8             
-## [37] reshape2_1.4.4          rjson_0.2.23            qvalue_2.38.0          
-## [40] cachem_1.1.0            stringr_1.6.0           zlibbioc_1.52.0        
-## [43] splines_4.4.1           parallel_4.4.1          XVector_0.46.0         
-## [46] matrixStats_1.5.0       base64enc_0.1-6         vctrs_0.7.3            
-## [49] Matrix_1.7-3            jsonlite_2.0.0          GetoptLong_1.1.1       
-## [52] clue_0.3-68             systemfonts_1.2.3       foreach_1.5.2          
-## [55] jquerylib_0.1.4         glue_1.8.1              codetools_0.2-20       
-## [58] cowplot_1.2.0           uwot_0.2.3              RcppAnnoy_0.0.22       
-## [61] stringi_1.8.7           shape_1.4.6.1           gtable_0.3.6           
-## [64] UCSC.utils_1.2.0        ComplexHeatmap_2.22.0   tibble_3.3.1           
-## [67] pillar_1.11.1           htmltools_0.5.8.1       GenomeInfoDbData_1.2.13
-## [70] circlize_0.4.18         R6_2.6.1                textshaping_1.0.1      
-## [73] doParallel_1.0.17       evaluate_1.0.5          lattice_0.23-1         
-## [76] png_0.1-9               Rsamtools_2.22.0        bslib_0.9.0            
-## [79] Rcpp_1.1.2              xfun_0.57               pkgconfig_2.0.3        
-## [82] GlobalOptions_0.1.4</code></pre>
+##  [1] gtable_0.3.6            circlize_0.4.18         shape_1.4.6.1          
+##  [4] rjson_0.2.23            xfun_0.57               bslib_0.9.0            
+##  [7] ggplot2_4.0.3           GlobalOptions_0.1.4     lattice_0.23-1         
+## [10] Cairo_1.7-0             vctrs_0.7.3             tools_4.4.1            
+## [13] bitops_1.0-9            generics_0.1.4          stats4_4.4.1           
+## [16] parallel_4.4.1          tibble_3.3.1            cluster_2.1.8.3        
+## [19] pkgconfig_2.0.3         Matrix_1.7-3            data.table_1.18.4      
+## [22] RColorBrewer_1.1-3      S7_0.2.2                S4Vectors_0.44.0       
+## [25] lifecycle_1.0.5         GenomeInfoDbData_1.2.13 compiler_4.4.1         
+## [28] farver_2.1.2            textshaping_1.0.1       Rsamtools_2.22.0       
+## [31] Biostrings_2.74.1       codetools_0.2-20        ComplexHeatmap_2.22.0  
+## [34] clue_0.3-68             GenomeInfoDb_1.42.3     htmltools_0.5.8.1      
+## [37] sass_0.4.10             yaml_2.3.12             pillar_1.11.1          
+## [40] crayon_1.5.3            jquerylib_0.1.4         BiocParallel_1.40.2    
+## [43] uwot_0.2.3              cachem_1.1.0            iterators_1.0.14       
+## [46] foreach_1.5.2           tidyselect_1.2.1        digest_0.6.39          
+## [49] labeling_0.4.3          cowplot_1.2.0           fastmap_1.2.0          
+## [52] grid_4.4.1              colorspace_2.1-1        cli_3.6.6              
+## [55] magrittr_2.0.5          base64enc_0.1-6         dichromat_2.0-1        
+## [58] withr_3.0.2             UCSC.utils_1.2.0        scales_1.4.0           
+## [61] rmarkdown_2.29          XVector_0.46.0          httr_1.4.8             
+## [64] matrixStats_1.5.0       igraph_2.3.3            ragg_1.4.0             
+## [67] png_0.1-9               GetoptLong_1.1.1        evaluate_1.0.5         
+## [70] knitr_1.50              GenomicRanges_1.58.0    IRanges_2.40.1         
+## [73] doParallel_1.0.17       RcppAnnoy_0.0.22        rlang_1.2.0            
+## [76] Rcpp_1.1.2              glue_1.8.1              BiocGenerics_0.52.0    
+## [79] jsonlite_2.0.0          R6_2.6.1                systemfonts_1.2.3      
+## [82] zlibbioc_1.52.0</code></pre>
 </div>
 </div>
 

@@ -1765,12 +1765,6 @@ qtl_examples &lt;- lapply(seq_len(nrow(qtl_snps)), function(i) with(qtl_snps[i, 
 ## Set `ht_opt$message = FALSE` to turn off this message.
 ## &#39;magick&#39; package is suggested to install to give better rasterization.
 ## 
-## Set `ht_opt$message = FALSE` to turn off this message.
-## &#39;magick&#39; package is suggested to install to give better rasterization.
-## 
-## Set `ht_opt$message = FALSE` to turn off this message.
-## &#39;magick&#39; package is suggested to install to give better rasterization.
-## 
 ## Set `ht_opt$message = FALSE` to turn off this message.</code></pre>
 <pre class="r"><code>knitr::kable(rbindlist(lapply(qtl_examples, function(x)
   x$group_sizes[, .(SNP = x$region$focal_snp, group = cluster, molecules, samples, donors)])))</code></pre>
