@@ -1624,7 +1624,7 @@ reads:</p>
 <h2>Fit the model</h2>
 <p><code>LCL_run_v3_donor_log_reg.sh</code> runs
 <code>LCL_fit_v3_donor_log_reg.R</code></p>
-<pre class="bash"><code>cd /project/spott/cshan/fiber-seq/code/co-accessibility/LCL
+<pre class="bash"><code>cd /project/spott/cshan/fiber-seq/code/co-accessibility/LCL/CRE_co-accessibility_FIRE
 
 # genome-wide -&gt; coaccess/donor_adjusted/all_chr/ and coaccess/donor_adjusted/noXCI/
 sbatch LCL_run_v3_donor_log_reg.sh
@@ -1711,8 +1711,8 @@ for (a in c(&quot;all_chr&quot;, &quot;noXCI&quot;)) {
   result_sets[[a]] &lt;- fread(path)
   cat(a, &quot;:&quot;, nrow(result_sets[[a]]), &quot;rows &lt;-&quot;, path, &quot;\n&quot;)
 }</code></pre>
-<pre><code>## all_chr : 248879 rows &lt;- /project/spott/cshan/fiber-seq/LCL_project/co-accessibility/coaccess/donor_adjusted/all_chr/LCL_coaccess_pairs_donor_adjusted_all_chr.tsv.gz 
-## noXCI : 248855 rows &lt;- /project/spott/cshan/fiber-seq/LCL_project/co-accessibility/coaccess/donor_adjusted/noXCI/LCL_coaccess_pairs_donor_adjusted_noXCI.tsv.gz</code></pre>
+<pre><code>## all_chr : 248879 rows &lt;- /project/spott/cshan/fiber-seq/LCL_project/co-accessibility/CRE_co-accessibility_FIRE/coaccess/donor_adjusted/all_chr/LCL_coaccess_pairs_donor_adjusted_all_chr.tsv.gz 
+## noXCI : 248855 rows &lt;- /project/spott/cshan/fiber-seq/LCL_project/co-accessibility/CRE_co-accessibility_FIRE/coaccess/donor_adjusted/noXCI/LCL_coaccess_pairs_donor_adjusted_noXCI.tsv.gz</code></pre>
 <pre class="r"><code>fdr_scope &lt;- unique(result_sets$all_chr$fdr_scope)
 
 pooled &lt;- fread(file.path(params$root, &quot;coaccess&quot;, &quot;LCL_coaccess_pairs.tsv.gz&quot;),
