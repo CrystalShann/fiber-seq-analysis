@@ -100,8 +100,10 @@ pol2_observed_heatmap <- function(res, sample_colors, profile) {
     profile[cluster==cl][match(-1000:999,pos),met],colors[[cl]]))
   names(top) <- paste0(groups," m6A")
   top <- do.call(ComplexHeatmap::HeatmapAnnotation,c(top,list(annotation_name_gp=grid::gpar(fontsize=8),gap=grid::unit(1.5,"mm"))))
-  plot_read_heatmap(res,pol2_plot_region(),sample_colors,show_cluster_profiles=FALSE,
-    heatmap_options=list(top_annotation=top,column_title=paste0(
+  plot_m6a_read_figure(res, region = pol2_plot_region(), sample_colors = sample_colors, profiles = "none",
+    lines = data.frame(pos = 0, col = "#D55E00", lty = "dashed", lwd = 1.2),
+    line_tracks = names(top), draw_options = list(newpage = FALSE),
+    heatmap_options = list(top_annotation=top,column_title=paste0(
       "Pol II clustering: ",nrow(res$assignments)," molecules\n",POL2_X_LABEL)))
 }
 
@@ -110,23 +112,15 @@ pol2_observed_loci <- function(cfg,x,annotation,masks) {
   stopifnot(identical(prep$signature,x$signature))
   models <- load_canonical_gene_models(cfg$gene_models)
   eqtl <- if (is.null(cfg$eqtl_pairs)) NULL else fread(cfg$eqtl_pairs,select=c("variant_id","gene_id","pval_nominal"))
-  # Private adapters reuse original layout and saved-input reader without changing
-  # any shared function. This is a display-only render of the saved analysis.
+  # Private adapter reuses the saved-input reader without changing any shared function; the m6A profiles
+  # of plot_m6a_read_figure() are drawn at the TSS's observed sites (res$observed_positions).
+  # This is a display-only render of the saved analysis.
   reader <- pol2_locus_result
   reader_env <- new.env(parent=environment(reader))
   reader_env$pol2_read_prepared <- function(config) prep
   environment(reader) <- reader_env
   setNames(lapply(cfg$locus_genes,function(gene) {
     site <- prep$tss[gene_name==gene]
-    renderer <- plot_locus_molecules
-    renderer_env <- new.env(parent=environment(renderer))
-    renderer_env$cluster_site_profiles <- function(res,met_mat) {
-      out <- as.data.table(cluster_site_profiles(res,met_mat))
-      relative <- (out$pos-site$tss)*ifelse(site$strand=="+",1L,-1L)
-      keep <- masks[site$tss_id,match(relative,as.integer(colnames(masks)))]
-      out[which(keep)]
-    }
-    environment(renderer) <- renderer_env
     figure <- pol2_locus_figure
     figure_env <- new.env(parent=environment(figure))
     figure_env$pol2_locus_result <- function(...) {
@@ -135,7 +129,6 @@ pol2_observed_loci <- function(cfg,x,annotation,masks) {
       res$observed_positions <- site$tss + ifelse(site$strand=="+",1L,-1L)*relative
       res
     }
-    figure_env$plot_locus_molecules <- renderer
     environment(figure) <- figure_env
     figure(cfg,x,annotation,gene,models,eqtl)
   }),cfg$locus_genes)

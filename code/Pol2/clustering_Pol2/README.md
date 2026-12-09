@@ -1,5 +1,16 @@
 # Pooled Pol II footprint-positive clustering
 
+## Scripts
+
+- `00_run.sh`: sets the R environment and runs the requested workflow stage, locally or through Slurm.
+- `01_run_pol2_clustering.R`: dispatches preparation, feature extraction, clustering, annotation, and report stages.
+- `02_select_tss.R`: calls promoter/TSS preparation with the loaded configuration; used by the stage runner.
+- `03_pol2_cluster_bams.py`: extracts the longest matching alignment for each selected molecule into cluster BAMs while retaining modification tags.
+- `04_motif_scan.py`: scans promoter sequences for motifs used in cluster annotation.
+- `06_prepare_report_inputs.R`: prepares saved inputs used by the report.
+- `05_pol2_clustering_report.Rmd`: loads results and draws the cluster, chromatin, and promoter figures.
+- [pol2_chip_cluster_utils](pol2_chip_cluster_utils/README.md): configuration and reusable calculation/plotting functions.
+
 One global Leiden–Manhattan analysis of all 31 LCL samples at fantom5 consensus TSS with that have Pol II signal and a FiberHMM footprint 30-60 bp anywhere long the read
 
 ## Selection criteria

@@ -1,0 +1,1354 @@
+---
+title: "protein-coding TSS entropy"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 2
+    code_folding: hide
+    code_download: true
+    self_contained: true
+params:
+  highest_genes: 3
+  lowest_genes: 3
+---
+
+Genome wide entropy calculation for all protein coding genes using canonical TSS
+
+Canonical TSS is defined as the start site of each gene's Ensembl canonical transcript in GENCODE v46 GTF takes 
+
+  - for every transcript (GTF start on the + strand, GTF end on the − strand) and keeps transcripts tagged `Ensembl_canonical`, which leaves one TSS per gene (63,086 genes of all biotypes). The result,
+`annotations/gencodev46_Ensembl_canonical_TSS.bed`, is a 1 bp BED whose start is the
+0-based TSS
+
+  - for entropy calculation, I used 19,130 protein-coding genes on chr1–22, and did Leiden clustering from TSS −500 to +500 bp
+
+
+
+```{r report-helpers, results='hide', message=FALSE}
+# shared plotting helpers used everywhere below: theme_fiberseq(), save_figure(), plot_m6a_read_figure(), ...
+source("/project/spott/cshan/fiber-seq/code/parsing_functions/plotting_functions.r")
+```
+
+```{r setup, results='hide', message=FALSE}
+# Include all code in the HTML; code_folding hides it until the reader expands it.
+# HTML figures are embedded PNGs; the publication figures are saved PDFs.
+knitr::opts_chunk$set(echo = TRUE, error = FALSE, message = FALSE, warning = TRUE,
+  dev = "png", dpi = 180, fig.width = 12, fig.height = 5, out.width = "100%",
+  fig.path = file.path(tempdir(), "genomewide-entropy-figures/"))
+PROJECT <- "/project/spott/cshan/fiber-seq"
+knitr::opts_knit$set(root.dir = PROJECT)
+suppressPackageStartupMessages({library(data.table); library(ggplot2); library(patchwork)})
+setDTthreads(1L)
+# where the entropy run lives: tables are read from TABLES, PDFs are written to PLOTS
+OUTPUT <- file.path(PROJECT, "LCL_project/entropy/molecule_cluster_entropy/gencode_v46_autosomal_tss_1kb")
+RUN <- file.path(OUTPUT, "consensus_k15_n0.5")
+SOURCE_TABLES <- file.path(RUN, "source_tables")
+TABLES <- file.path(RUN, "tables")
+PLOTS <- file.path(RUN, "plots")
+# one row per gene with its entropy, the GO enrichment results, and the 31 samples
+summary <- fread(file.path(TABLES, "gene_molecule_cluster_entropy.tsv"))
+enrichment <- fread(file.path(TABLES, "entropy_quartile_enrichment.tsv"))
+samples <- fread(file.path(SOURCE_TABLES, "samples.tsv"))
+# stop early if the table is not the expected run (19,130 autosomal protein-coding genes, 1,001 bp window, k = 15, resolution = 0.5)
+stopifnot(nrow(summary) == 19130L, all(summary$gene_type == "protein_coding"),
+  all(summary$chrom %in% paste0("chr", 1:22)), all(summary$window_bp == 1001L),
+  all(summary$k == 15L), all(summary$resolution == 0.5), nrow(samples) == 31L,
+  !anyDuplicated(summary$gene_id), !anyNA(summary$n_total_unique_reads))
+# "valid" genes had more than 20 reads and a converged clustering; these are the genes in every plot
+valid <- summary[status == "valid"]
+stopifnot(nrow(valid) > 0L)
+# shared look of the four distribution plots (sections 1 and 2), so each plot chunk can run on its own
+distribution_theme <- theme_fiberseq(base_size = 11, overrides = list(plot.title = element_text(face = "bold")))
+```
+
+
+# Entropy and effective states
+
+
+1. Reads are pooled across 31 LCL samples and must span the full window. Clusters are the saved consensus. Leiden assignments at **k = 15, resolution = 0.5**, with 100 seeds and tau = 0.5 (co-clustering frequency)
+
+  - coverage requirement to be included in clustering > 20 reads
+
+
+2.  Raw Shannon entropy is $H=-\sum_k p_k\log_2 p_k$, with $p_k$ the fraction of fibers in cluster $k$. The effective number of states is $2^H$, the number of equally abundant states giving the same entropy. Normalized entrot is $H/log_2 k$
+
+  - raw entropy: how many bits it takes to say which chromatin state a randonmly picked fiber at this promoter is, rises with both the number of states (clusters) and how evenly fibers are split among them
+
+  - normalized entropy: how evenly are the reads distributed among the states, regardless of the number of states
+  
+    - this is not a good measurement in this case because almost all the genes have evenly distributed clusters
+
+
+Entropy summary table for each gene
+```{r entropy-summary}
+# first rows of the per-gene entropy table
+head(summary)
+```
+
+### 1. raw entropy and effective number of states distribution
+
+```{r entropy-distributions}
+# one histogram of raw entropy and one of effective states (2^H), using the valid genes only
+raw_entropy_plot <- ggplot(valid, aes(shannon_entropy_bits)) +
+  geom_histogram(binwidth = 0.05, boundary = 0, fill = "#397AA8", color = "white", linewidth = 0.2) +
+  labs(title = "Raw entropy", x = "Shannon entropy (bits)", y = "Genes") + distribution_theme
+effective_states_plot <- ggplot(valid, aes(effective_states)) +
+  geom_histogram(binwidth = 0.1, boundary = 1, fill = "#8A72B4", color = "white", linewidth = 0.2) +
+  labs(title = "Effective number of states", x = "Effective states (2^H)", y = "Genes") + distribution_theme
+# save each histogram as its own PDF, then show the two side by side in the report
+save_figure(raw_entropy_plot, file.path(PLOTS, "01_raw_entropy_distribution.pdf"),
+  width = 6, height = 4.5, dpi = 180, bg = "white")
+save_figure(effective_states_plot, file.path(PLOTS, "02_effective_states_distribution.pdf"),
+  width = 6, height = 4.5, dpi = 180, bg = "white")
+wrap_plots(raw_entropy_plot, effective_states_plot, ncol = 2)
+```
+
+### 2. Cluster and read counts
+
+Number of genes with each cluster number; genes that were not clustered (20 reads or fewer) are counted as "Not clustered"
+```{r count-table}
+# count genes by their number of clusters; genes without clusters get their own "Not clustered" group
+cluster_counts <- summary[, .(n_genes = .N), by = .(clusters =
+  fifelse(is.na(n_clusters), "Not clustered", as.character(n_clusters)))]
+# order the bars 1, 2, 3, ... with "Not clustered" last
+cluster_levels <- c(as.character(sort(unique(stats::na.omit(summary$n_clusters)))), "Not clustered")
+cluster_counts[, clusters := factor(clusters, levels = cluster_levels)]
+cluster_counts[order(clusters)]
+```
+
+```{r count-distributions}
+# left: bar chart of the table above, with the gene count written on each bar
+cluster_count_plot <- ggplot(cluster_counts, aes(clusters, n_genes)) +
+  geom_col(fill = "#4E9681", width = 0.75) +
+  geom_text(aes(label = format(n_genes, big.mark = ",", trim = TRUE)), vjust = -0.5, size = 3.1) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+  labs(title = "Number of clusters", x = "Clusters per gene", y = "Genes") + distribution_theme
+# right: histogram of reads spanning the whole window per gene (all 19,130 genes), cut at 1,000 reads for readability
+read_count_plot <- ggplot(summary, aes(n_total_unique_reads)) +
+  geom_histogram(binwidth = 20, boundary = 0, fill = "#C78743", color = "white", linewidth = 0.2) +
+  scale_x_continuous(labels = scales::label_comma()) +
+  coord_cartesian(xlim = c(0, 1000)) +
+  labs(title = "Number of full-span reads", x = "Reads per gene", y = "Genes") + distribution_theme
+save_figure(cluster_count_plot, file.path(PLOTS, "03_cluster_count_distribution.pdf"),
+  width = 6, height = 4.5, dpi = 180, bg = "white")
+save_figure(read_count_plot, file.path(PLOTS, "04_read_count_distribution.pdf"),
+  width = 6, height = 4.5, dpi = 180, bg = "white")
+wrap_plots(cluster_count_plot, read_count_plot, ncol = 2)
+```
+
+### 3. GO enrichment for entorpyLow- versus high-entropy enrichment
+
+1. Entropy groups: genes with more than 20 reads (clustering criteria), whose gene symbol can be unambiguousluy mapped to a GO term (22) and involved in any GO Biological Process --> 15,462 genes
+
+2. genes are split at the 25th and 75th percentiles of raw entropy. Low entropy is H <= 0.9873 bits and high entropy is H >= 1.5535 bits. All the genes are involed in the background
+
+3. each GO term is a list of genes. For every term, counts how many of its genes are among all the background  genes. A term is tested only if the count is between 10 - 500 --> 4,663 GO terms passed the filter, each one is tested again once for low entropy grounp, and once for high entropy group
+
+5. perform the test: for each term, a one-sided hypergeometric test asks whether the low (or high) group contains more of the term's genes than expected by chance, where expected = group size × term size / background size. Fold enrichment = observed / expected
+   
+6. Multiple testing: BH FDR over all tests at once
+
+up to ten terms per direction with FDR < 0.05 and fold enrichment > 1, ranked by FDR. Dot size is the number of overlapping genes; color is −log10(FDR)
+
+GO terms shown in the plot: FDR < 0.05, fold enrichment > 1, up to ten per direction ranked by FDR
+```{r go-table}
+# keep GO biological process terms that are significant (FDR < 0.05) and enriched (fold > 1),
+# then the ten best per direction (low / high entropy), best FDR first
+go_terms <- enrichment[collection == "GO_BP" & fdr < 0.05 & fold_enrichment > 1][
+  order(fdr, p_value, term), head(.SD, 10L), by = direction]
+go_terms[, .(direction, term, term_genes, overlap, expected_overlap, fold_enrichment, p_value, fdr)]
+```
+
+```{r go-enrichment, fig.width=14, fig.height=8}
+# dot plot of the terms in the table above: x = fold enrichment, dot size = overlapping genes, color = -log10(FDR)
+plot_genomewide_enrichment <- function(selected) {
+  selected <- data.table::copy(selected)
+  title <- "GO biological process enrichment"
+  # if nothing passed the filter, draw an empty panel that says so
+  if (!nrow(selected)) return(ggplot() + labs(title = title) +
+    annotate("text", x = 0, y = 0, label = "No terms with FDR < 0.05") + theme_void())
+  selected[, direction := factor(direction, levels = c("low", "high"),
+    labels = c("Low entropy", "High entropy"))]
+  # a term can appear in both panels, so each row gets a key made of direction + term; best FDR ends up on top
+  selected[, term_key := paste(direction, term, sep = "::")]
+  selected[, term_key := factor(term_key, levels = rev(unique(term_key)))]
+  # readable y labels: "GOBP_IMMUNE_RESPONSE" becomes "immune response", wrapped at 35 characters
+  term_labels <- sub("^GOBP_", "", selected$term)
+  term_labels <- gsub("_", " ", tolower(term_labels), fixed = TRUE)
+  term_labels <- vapply(term_labels, function(label) paste(strwrap(label, width = 35), collapse = "\n"), character(1))
+  names(term_labels) <- as.character(selected$term_key)
+  # one panel for low entropy and one for high entropy; the dashed line at 1 means no enrichment
+  ggplot(selected, aes(fold_enrichment, term_key)) +
+    geom_vline(xintercept = 1, color = "grey60", linetype = "dashed", linewidth = 0.3) +
+    geom_point(aes(size = overlap, color = -log10(pmax(fdr, .Machine$double.xmin)))) +
+    facet_wrap(~direction, scales = "free_y", ncol = 2) +
+    scale_y_discrete(labels = term_labels) +
+    scale_color_viridis_c(name = "-log10(FDR)") +
+    scale_size_continuous(name = "Overlapping genes", range = c(2, 7)) +
+    labs(title = title, x = "Fold enrichment", y = NULL) +
+    theme_fiberseq(base_size = 10, overrides = list(
+      plot.title = element_text(face = "bold"), legend.position = "bottom",
+      strip.background = element_rect(fill = "grey95", color = NA),
+      panel.spacing = grid::unit(1, "cm")))
+}
+go_plot <- plot_genomewide_enrichment(go_terms)
+save_figure(go_plot, file.path(PLOTS, "05_low_high_entropy_GO_BP.pdf"),
+  width = 14, height = 8, dpi = 180, bg = "white")
+go_plot
+```
+
+### 4. Puffin promoter motifs
+
+Puffin was run by `code/entropy/genomewide_canonical/score_sequence_motifs.py`
+
+```{r puffin-data, results='hide'}
+# read the Puffin output and attach it to each valid gene, with its low / middle / high entropy group
+load_genomewide_puffin <- function(run_dir) {
+  cohort <- data.table::fread(file.path(run_dir, "tables/gene_molecule_cluster_entropy.tsv"))
+  tables <- file.path(run_dir, "sequence_motifs/tables")
+  # sequence_features: one row per gene with sequence checks; puffin_motif_scores: one row per scored gene
+  features <- data.table::fread(file.path(tables, "sequence_features.tsv"))
+  scores <- data.table::fread(file.path(tables, "puffin_motif_scores.tsv"))
+  # the 8 motif families a gene can be assigned to, and the 15 motif score columns (names as in Puffin)
+  families <- c("TATA", "YY1", "SP1", "ETS", "NFY", "CREB", "NRF1", "ZNF143")
+  motif_scores <- c("TATA +", "YY1 +", "SP +", "SP -", "ETS +", "ETS -",
+    "NFY +", "NFY -", "CREB +", "CREB -", "NRF1 +", "NRF1 -",
+    "ZNF143 +", "ZNF143 -", "U1 snRNP +")
+  # sanity checks: same genes, same TSS and window in every table, and no missing scores
+  stopifnot(nrow(cohort) > 0L, !anyDuplicated(cohort$gene_id),
+    !anyDuplicated(features$gene_id), !anyDuplicated(scores$gene_id),
+    setequal(cohort$gene_id, features$gene_id),
+    all(cohort$gene_type == "protein_coding"), all(cohort$chrom %in% paste0("chr", 1:22)),
+    all(cohort$k == 15L), all(cohort$resolution == 0.5), all(cohort$window_bp == 1001L),
+    all(cohort$start1 == cohort$tss1 - 500L), all(cohort$end1 == cohort$tss1 + 500L),
+    all(motif_scores %in% names(scores)))
+  features <- features[match(cohort$gene_id, features$gene_id)]
+  keys <- c("gene_id", "gene_name", "chrom", "tss1", "strand")
+  stopifnot(all(vapply(keys, function(key)
+    identical(as.character(cohort[[key]]), as.character(features[[key]])), logical(1))))
+  features[, puffin_input_complete := as.logical(puffin_input_complete)]
+  stopifnot(!anyNA(features$puffin_input_complete),
+    setequal(scores$gene_id, features[puffin_input_complete == TRUE, gene_id]))
+  expected <- features[match(scores$gene_id, features$gene_id)]
+  stopifnot(all(scores$puffin_tss0 == expected$tss1 - 1L),
+    all(scores$puffin_sequence_sha256 == expected$puffin_sequence_sha256),
+    all(vapply(scores[, ..motif_scores], function(values) all(is.finite(values)), logical(1))))
+  valid <- cohort[status == "valid"]
+  stopifnot(nrow(valid) > 0L, all(is.finite(valid$shannon_entropy_bits)),
+    all(valid$shannon_entropy_bits >= 0), all(valid$n_clusters >= 1L),
+    all(valid[n_clusters == 1L, shannon_entropy_bits] == 0))
+  # low / high entropy cutoffs = 25th and 75th percentile of all valid genes
+  cutoffs <- stats::quantile(valid$shannon_entropy_bits, c(0.25, 0.75), names = FALSE, type = 7)
+  # keep genes whose Puffin input sequence is complete and has no unknown (N) bases
+  eligible_ids <- features[puffin_input_complete == TRUE & unknown_bases == 0L &
+    puffin_unknown_bases == 0L, gene_id]
+  genes <- merge(valid[gene_id %in% eligible_ids], scores, by = "gene_id", sort = FALSE)
+  stopifnot(nrow(genes) == sum(valid$gene_id %in% eligible_ids),
+    all(genes$group_excl_U1 %in% families))
+  # label each gene low (<= 25th pct), high (>= 75th pct) or middle entropy
+  genes[, entropy_group := factor(data.table::fifelse(shannon_entropy_bits <= cutoffs[1L],
+    "low", data.table::fifelse(shannon_entropy_bits >= cutoffs[2L], "high", "middle")),
+    levels = c("low", "middle", "high"))]
+  # each gene's motif family = its strongest motif, ignoring U1 snRNP
+  genes[, motif_family := factor(group_excl_U1, levels = families)]
+  stopifnot(all(table(genes$entropy_group) > 0L))
+  list(genes = genes, families = families, motif_scores = motif_scores,
+    cutoffs = cutoffs, valid_genes = nrow(valid))
+}
+
+puffin <- load_genomewide_puffin(RUN)
+# shared by both Puffin plots, so each can run on its own:
+# family names for the axis / panels (the SP1 group holds all SP-family motifs, so call it "SP family") and the look
+family_names <- stats::setNames(puffin$families, puffin$families)
+family_names["SP1"] <- "SP family"
+puffin_theme <- theme_fiberseq(base_size = 11, overrides = list(
+  plot.title = element_text(face = "bold"), legend.position = "bottom",
+  strip.background = element_rect(fill = "grey95", color = NA)))
+```
+
+Puffin motif scores for each gene - dominant motif and motif strength for each motif
+```{r puffin-table}
+# first rows of the gene table: entropy, dominant motif and all 15 motif scores
+head(puffin$genes[, c("gene_id", "gene_name", "chrom", "strand", "tss1", "n_clusters",
+  "shannon_entropy_bits", "entropy_group", "motif_family", "dominant_motif_excl_U1",
+  "dominant_contribution_excl_U1", puffin$motif_scores), with = FALSE])
+```
+
+
+Each gene contributes one dominant-motif
+
+  - **TATA is associated lower entropy genes and SP (most common motif) is associated with higher entropy genes**
+
+Number and percentage of genes in each entropy group whose dominant motif is each family
+```{r puffin-composition-table}
+# count genes per motif family inside each entropy group, and turn the counts into percentages of that group
+puffin_category_counts <- function(genes, column, categories) {
+  groups <- c("low", "middle", "high")
+  # table() also keeps combinations with 0 genes, so every family appears in every group
+  counts <- as.data.frame(table(category = factor(genes[[column]], levels = categories),
+    entropy_group = factor(genes$entropy_group, levels = groups)), stringsAsFactors = FALSE)
+  counts <- data.table::as.data.table(counts)
+  data.table::setnames(counts, "Freq", "n_genes")
+  counts[, `:=`(category = factor(category, levels = categories),
+    entropy_group = factor(entropy_group, levels = groups))]
+  # percent = genes with this motif / all genes in the entropy group
+  totals <- table(factor(genes$entropy_group, levels = groups))
+  counts[, group_total := as.integer(totals[as.character(entropy_group)])]
+  counts[, percent := 100 * n_genes / group_total]
+  # check: the counts add up to every gene, and to each group's size
+  stopifnot(sum(counts$n_genes) == nrow(genes),
+    all(counts[, .(total = sum(n_genes), expected = unique(group_total)), by = entropy_group][,
+      total == expected]))
+  counts
+}
+
+puffin_composition <- puffin_category_counts(puffin$genes, "motif_family", puffin$families)
+puffin_composition[order(category, entropy_group)]
+```
+
+```{r puffin-motif-composition, dev='png', dpi=180, fig.width=13, fig.height=5.5}
+# text above each bar: percentage and gene count, e.g. "12.3%\nn=567"
+puffin_composition[, label := sprintf("%.1f%%\nn=%s", percent,
+  format(n_genes, big.mark = ",", trim = TRUE))]
+# legend labels: each entropy group's name with its number of genes
+group_totals <- table(puffin$genes$entropy_group)
+group_labels <- stats::setNames(sprintf("%s entropy (n = %s)", c("Low", "Middle", "High"),
+  format(as.integer(group_totals), big.mark = ",", trim = TRUE)), names(group_totals))
+# grouped bars: for each motif family, three bars (low / middle / high entropy) side by side
+composition_plot <- ggplot(puffin_composition, aes(category, percent, fill = entropy_group)) +
+  geom_col(position = position_dodge(width = 0.84), width = 0.78) +
+  geom_text(aes(label = label), position = position_dodge(width = 0.84),
+    vjust = -0.3, size = 2.7, lineheight = 1) +
+  scale_x_discrete(labels = family_names) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.16))) +
+  scale_fill_manual(values = c(low = "#397AA8", middle = "#A6A6A6", high = "#C45A35"),
+    labels = group_labels, name = NULL) +
+  labs(title = "Dominant Puffin motif composition", x = NULL, y = "Genes in entropy group (%)") +
+  puffin_theme
+save_figure(composition_plot, file.path(PLOTS, "06_puffin_dominant_motif_composition.pdf"),
+  width = 13, height = 5.5, bg = "white")
+composition_plot
+```
+
+
+
+cumulative distribution of raw entropy within a motif family, dashed line show all the genes
+
+  - higher curve at a given entropy means a larger fraction of genes is at or below that value
+  
+```{r puffin-entropy-distributions, dev='png', dpi=180, fig.width=12, fig.height=7}
+# uses the gene table shown above (puffin-table); panel titles carry the number of genes in each family
+family_totals <- table(puffin$genes$motif_family)
+family_labels <- stats::setNames(sprintf("%s\n(n = %s)", family_names,
+  format(as.integer(family_totals), big.mark = ",", trim = TRUE)), puffin$families)
+motif_ecdf_plot <- ggplot(puffin$genes, aes(shannon_entropy_bits)) +
+  # grey dashed curve: all genes; the data has no motif_family column, so it is repeated in every panel
+  stat_ecdf(data = puffin$genes[, .(shannon_entropy_bits)],
+    aes(color = "All eligible genes", linetype = "All eligible genes"),
+    geom = "step", pad = FALSE, linewidth = 0.45) +
+  # blue solid curve: only the genes of that panel's motif family
+  stat_ecdf(aes(color = "Motif family", linetype = "Motif family"),
+    geom = "step", pad = FALSE, linewidth = 0.65) +
+  # one panel per motif family, four panels per row
+  facet_wrap(~motif_family, ncol = 4, labeller = labeller(motif_family = family_labels)) +
+  scale_x_continuous(limits = c(0, max(puffin$genes$shannon_entropy_bits)),
+    breaks = scales::breaks_width(1), expand = expansion(mult = c(0.01, 0.02))) +
+  scale_y_continuous(limits = c(0, 1), labels = scales::label_percent(),
+    breaks = seq(0, 1, 0.25), expand = expansion(mult = c(0, 0.02))) +
+  scale_color_manual(values = c("Motif family" = "#397AA8", "All eligible genes" = "grey55"), name = NULL) +
+  scale_linetype_manual(values = c("Motif family" = "solid", "All eligible genes" = "dashed"), name = NULL) +
+  labs(title = "Raw entropy by dominant Puffin motif", x = "Shannon entropy (bits)",
+    y = "Cumulative fraction of genes") + puffin_theme
+save_figure(motif_ecdf_plot, file.path(PLOTS, "07_puffin_entropy_by_dominant_motif.pdf"),
+  width = 12, height = 7, bg = "white")
+motif_ecdf_plot
+```
+
+### 5. Entropy and promoter accessibility
+
+1. **FIRE accessibility (mean FIRE-covered fraction of reads)**: for each read used in clustering, the bases covered by its FIRE elements (FDR <= 5%) inside the TSS window are counted and divided by the window size, giving the fraction of the window that is FIRE-covered. These per-read fractions are then averaged over all reads of the gene, with reads lacking FIRE elements counted as 0.
+
+
+2. **DNase accessibility (mean DNase signal)**:  ENCODE GM12878 DNase-seq signal (ENCFF743ULW, GRCh38) is averaged per base over the TSS window, with each signal value weighted by the number of bases it covers
+
+```{r accessibility-data, results='hide'}
+# one row per valid gene with its entropy, FIRE coverage on the clustered reads, and DNase signal in the window
+accessibility_genes <- fread(file.path(RUN, "accessibility/tables/gene_entropy_accessibility.tsv"))[status == "valid"]
+# every gene must have a finite entropy, FIRE and DNase value
+stopifnot(nrow(accessibility_genes) > 0L, !anyDuplicated(accessibility_genes$gene_id),
+  all(is.finite(accessibility_genes$shannon_entropy_bits)),
+  all(is.finite(accessibility_genes$mean_fire_fraction)), all(is.finite(accessibility_genes$mean_dnase_signal)))
+```
+
+Accessibility measurements for each gene
+```{r accessibility-table}
+# first rows of the accessibility table
+head(accessibility_genes[, .(gene_id, gene_name, chrom, strand, tss1, n_clusters,
+  shannon_entropy_bits, entropy_group, fire_n_fibers, fire_positive_fibers, mean_fire_fraction,
+  dnase_peak_present, mean_dnase_signal)])
+```
+
+Raw entropy is set mainly by the number of clusters, because clusters are close to equal in size at every
+cluster number. Genes are therefore ranked by each accessibility measure and split into ten equal-size
+percentile bins; each bar shows the percentage of genes in that bin with 1, 2, 3, 4 or 5+ clusters. The number
+above each bar is the median accessibility of its genes: the percentage of the window covered by FIRE, or the
+DNase signal.
+
+Percentage of genes with 1, 2, 3, 4 or 5+ clusters in each accessibility percentile bin, and the median accessibility of each bin
+```{r accessibility-bins-table}
+# the two accessibility measures, with the names used as panel titles
+accessibility_metrics <- c(mean_fire_fraction = "FIRE-covered fraction", mean_dnase_signal = "DNase signal")
+cluster_number_levels <- c("1", "2", "3", "4", "5+")
+percentile_bins <- sprintf("%d-%d%%", seq(0, 90, by = 10), seq(10, 100, by = 10))
+
+# for each measure, rank the genes and put them in ten equal-size bins (1 = least accessible 10%);
+# genes with 5 or more clusters are pooled as "5+"
+accessibility_deciles <- rbindlist(lapply(names(accessibility_metrics), function(metric) {
+  value <- accessibility_genes[[metric]]
+  data.table(metric = accessibility_metrics[[metric]], value = value,
+    decile = ceiling(10 * frank(value, ties.method = "max") / length(value)),
+    clusters = fifelse(accessibility_genes$n_clusters >= 5, "5+", as.character(accessibility_genes$n_clusters)))
+}))
+# inside each bin: how many genes have each cluster number, as a fraction of the bin
+cluster_composition <- accessibility_deciles[, .N, by = .(metric, decile, clusters)][,
+  fraction := N / sum(N), by = .(metric, decile)]
+cluster_composition[, `:=`(metric = factor(metric, levels = accessibility_metrics),
+  bin = factor(percentile_bins[decile], levels = percentile_bins),
+  clusters = factor(clusters, levels = cluster_number_levels))]
+
+# median accessibility of each bin, written above its bar: FIRE as a percentage of the window, DNase as signal
+bin_medians <- accessibility_deciles[, .(median_value = median(value)), by = .(metric, decile)]
+bin_medians[, `:=`(metric = factor(metric, levels = accessibility_metrics),
+  bin = factor(percentile_bins[decile], levels = percentile_bins),
+  label = fifelse(metric == accessibility_metrics[["mean_fire_fraction"]],
+    sprintf(fifelse(median_value < 0.1, "%.1f%%", "%.0f%%"), 100 * median_value),
+    sprintf("%.2g", median_value)))]
+# one row per measure and bin: fraction of genes with each cluster number, then the bin median
+merge(dcast(cluster_composition, metric + bin ~ clusters, value.var = "fraction", fill = 0),
+  bin_medians[, .(metric, bin, median_value)], by = c("metric", "bin"))
+```
+
+```{r entropy-accessibility, dev='png', fig.width=10, fig.height=4.5}
+cluster_number_colors <- setNames(c("#CC79A7", "#56B4E9", "#E69F00", "#009E73", "#0072B2"), cluster_number_levels)
+# stacked bars: one bar per percentile bin, split by cluster number; the bin median is written on top
+accessibility_plot <- ggplot(cluster_composition, aes(bin, fraction, fill = clusters)) +
+  geom_col(width = 0.85, color = "white", linewidth = 0.3) +
+  geom_text(data = bin_medians, aes(bin, 1.02, label = label), inherit.aes = FALSE,
+    vjust = 0, size = 2.8, color = "grey25") +
+  scale_fill_manual(values = cluster_number_colors, name = "Clusters") +
+  scale_y_continuous(labels = scales::label_percent(), breaks = seq(0, 1, by = 0.25),
+    expand = expansion(mult = c(0, 0.08))) +
+  facet_wrap(~metric, labeller = as_labeller(c(
+    "FIRE-covered fraction" = "FIRE-covered fraction",
+    "DNase signal" = "DNase signal"))) +
+  labs(title = "Cluster number across accessibility percentile bins",
+    x = "Accessibility percentile bin (0-10% = least accessible)", y = "Genes") +
+  theme_fiberseq(base_size = 11, overrides = list(plot.title = element_text(face = "bold"),
+    strip.background = element_blank(), strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1)))
+save_figure(accessibility_plot, file.path(PLOTS, "08_entropy_vs_accessibility.pdf"),
+  width = 10, height = 4.5, bg = "white")
+accessibility_plot
+```
+
+### TF-footprint abundance by entropy group
+
+FiberHMM footprints are counted on exactly the fibers used for each gene's entropy,
+fully contained within TSS -500 through +500 bp. The size bins are 10-<30, 30-<60,
+and 60-80 bp; a footprint on a shared boundary belongs to the upper bin.
+Counts are divided by the number of assigned fibers, including fibers with no
+qualifying footprints. Genes with missing footprint records are excluded.
+
+This section reuses the saved counts and Spearman coefficients. It does not
+run footprint calling or recount the existing BED files during rendering.
+Only if the summary tables are missing, run
+`bash code/entropy/genomewide_canonical/submit_footprint_entropy.sh` from the
+project directory and wait for the job to finish. The submission script reuses
+saved counts when available; otherwise it counts existing FiberHMM BED calls on
+the saved entropy fibers. Use `--recount` only to count the BED calls again.
+It does not extract calls from BAMs. If the tables are unavailable, the report
+shows a notice and skips the footprint results.
+
+```{r footprint-entropy-data, results='hide'}
+footprint_tables <- file.path(RUN, "footprints/tables")
+footprint_bins <- c("10-<30 bp", "30-<60 bp", "60-80 bp")
+footprint_files <- file.path(footprint_tables,
+  c("gene_footprint_counts.tsv", "descriptive_correlations.tsv"))
+footprint_unavailable <- footprint_files[!file.exists(footprint_files) | file.access(footprint_files, 4L) != 0L]
+footprint_available <- length(footprint_unavailable) == 0L
+if (footprint_available) {
+  # one row per gene and footprint size bin: footprints per fiber, entropy and entropy group
+  footprint_genes <- fread(footprint_files[1L],
+    select = c("gene_id", "shannon_entropy_bits", "entropy_group", "footprint_size_bin", "footprint_status", "footprints_per_fiber"))
+  # count the genes where at least one clustered fiber has no FiberHMM record, then drop them
+  footprint_missing_genes <- uniqueN(footprint_genes[footprint_status == "missing_fiber_records", gene_id])
+  footprint_genes <- footprint_genes[footprint_status == "complete"]
+  # saved Spearman correlations between footprints per fiber and entropy, one per size bin
+  footprint_correlations <- fread(footprint_files[2L])
+  # each gene appears once per size bin, and all values are finite
+  stopifnot(!anyDuplicated(footprint_genes[, .(gene_id, footprint_size_bin)]),
+    all(is.finite(footprint_genes$footprints_per_fiber)),
+    all(is.finite(footprint_genes$shannon_entropy_bits)))
+  footprint_genes[, footprint_size_bin := factor(footprint_size_bin, levels = footprint_bins)]
+  footprint_genes[, entropy_group := factor(entropy_group, levels = c("low", "middle", "high"))]
+}
+```
+
+```{r footprint-entropy-summary, results='asis'}
+if (footprint_available) {
+  cat(sprintf("The analysis includes %d complete genes and excludes %d genes with missing fiber records. ",
+    uniqueN(footprint_genes$gene_id), footprint_missing_genes),
+    "Each gene has equal weight, including genes with zero entropy. Low and high groups are the bottom and ",
+    "top entropy quartiles; the remaining genes form the middle group. Cutoffs use all valid genes before ",
+    "excluding missing footprint records. Panels use separate y-axis scales. The Spearman coefficients below ",
+    "use all complete genes with continuous entropy. The summaries are descriptive, with no smoothing or ",
+    "significance tests.\n\n", sep = "")
+} else {
+  cat("**Footprint results are unavailable.** These output tables are missing or unreadable:\n\n",
+    paste0("- `", footprint_unavailable, "`", collapse = "\n"),
+    "\n\nRun `bash code/entropy/genomewide_canonical/submit_footprint_entropy.sh` from the project directory, ",
+    "wait for the Slurm job to finish successfully, then rerun this report.\n\n", sep = "")
+}
+```
+
+```{r footprint-entropy-correlations, eval=footprint_available}
+# Spearman correlation of footprints per fiber with entropy, for each size bin
+knitr::kable(footprint_correlations[, .(footprint_size_bin, metric, n_genes, spearman_rho)], digits = 3)
+```
+
+```{r footprint-entropy-table, eval=footprint_available}
+# first rows of the per-gene footprint table
+head(footprint_genes[order(gene_id, footprint_size_bin)])
+```
+
+```{r footprint-entropy-plot, eval=footprint_available, dev='png', dpi=180, fig.width=12, fig.height=4.5}
+# one panel per size bin, one box per entropy group; each panel has its own y axis
+footprint_plot <- ggplot(footprint_genes, aes(entropy_group, footprints_per_fiber, fill = entropy_group)) +
+  geom_boxplot(width = 0.65, outlier.size = 0.3, outlier.alpha = 0.12, show.legend = FALSE) +
+  facet_wrap(~footprint_size_bin, ncol = 3, scales = "free_y") +
+  scale_fill_manual(values = c(low = "#397AA8", middle = "#A6A6A6", high = "#C45A35")) +
+  scale_x_discrete(labels = c(low = "Low", middle = "Middle", high = "High")) +
+  labs(title = "TF footprints by promoter entropy group", x = "Entropy group",
+    y = "Footprints per assigned fiber") +
+  theme_fiberseq(base_size = 11, overrides = list(plot.title = element_text(face = "bold"),
+    strip.background = element_blank(), strip.text = element_text(face = "bold")))
+# save the PDF, then show the figure in the report
+save_figure(footprint_plot, file.path(PLOTS, "footprints_vs_entropy.pdf"),
+  width = 12, height = 4.5, bg = "white")
+footprint_plot
+```
+
+### 6. Entropy and ChromHMM states
+
+The chromatin states come from the Roadmap Epigenomics 18-state ChromHMM model for GM12878 (E116), which
+labels every 200 bp bin of the genome with one state learned from six histone marks (H3K4me3, H3K4me1,
+H3K36me3, H3K27me3, H3K9me3 and H3K27ac).
+
+  - A gene can have more than one state, because its TSS window spans about five 200 bp bins. For each
+    gene, the bases of each state inside the window are counted and divided by the window size, giving 18 state
+    fractions, most of them 0 (for example, 60% Active TSS, 40% TSS flank and 0 for the other 16 states)
+    
+  - 45% of genes with a fully labelled window have a single state across it; the rest have 2 to 6 states
+
+```{r chromhmm-data, results='hide'}
+
+# read the saved ChromHMM tables and state names, and re-check the saved correlations
+load_genomewide_chromhmm <- function(run_dir, cohort) {
+  tables <- file.path(run_dir, "chromhmm_r/tables")
+  # genes: one row per gene with the state at its TSS and the fraction of its window in each of the 18 states
+  # correlations: one row per state with its Spearman correlation with entropy
+  genes <- fread(file.path(tables, "gene_entropy_chromhmm.tsv"))
+  correlations <- fread(file.path(tables, "chromhmm_entropy_correlations.tsv"))
+  # state codes from the model files, e.g. "1_TssA" ... "18_Quies"
+  model_dir <- "/project/spott/cshan/annotations/LCL_public_data/roadmap_E116_chromHMM/model"
+  labels <- fread(file.path(model_dir, "labelmap_18_core_K27ac.tab"),
+    sep = "\t", header = FALSE, col.names = c("id", "mnemonic"))
+  numbers <- as.integer(sub("^E", "", labels$id))
+  stopifnot(identical(numbers, 1:18))
+  states <- paste(numbers, labels$mnemonic, sep = "_")
+  # readable names for the plots, e.g. "1. Active TSS"
+  state_names <- setNames(c("Active TSS", "TSS flank", "Upstream TSS flank", "Downstream TSS flank",
+    "Strong transcription", "Weak transcription", "Genic enhancer 1", "Genic enhancer 2",
+    "Active enhancer 1", "Active enhancer 2", "Weak enhancer", "ZNF genes / repeats",
+    "Heterochromatin", "Bivalent TSS", "Bivalent enhancer", "Polycomb repression",
+    "Weak Polycomb repression", "Quiescent"), states)
+  state_labels <- setNames(paste0(numbers, ". ", state_names), states)
+  # One distinct color per state; the original Roadmap palette repeats colors.
+  state_colors <- setNames(c("#D73027", "#F46D43", "#F4A582", "#B2182B",
+    "#1B7837", "#66A61E", "#1B9E77", "#80CDC1", "#E6AB02", "#FDB863",
+    "#A6761D", "#2166AC", "#542788", "#C51B7D", "#DF65B0", "#762A83",
+    "#B2ABD2", "#999999"), states)
+  stopifnot(length(state_colors) == length(states), !anyDuplicated(state_colors))
+  # the ChromHMM gene table must hold the same genes as the entropy table, and every state must have a correlation
+  stopifnot(nrow(genes) == nrow(cohort), !anyDuplicated(genes$gene_id),
+    setequal(genes$gene_id, cohort$gene_id), nrow(correlations) == length(states),
+    !anyDuplicated(correlations$state), setequal(correlations$state, states),
+    all(correlations$association_status == "ok"), all(is.finite(correlations$spearman_rho)))
+  # put the genes in the entropy table's order and check that coordinates and entropy agree
+  genes <- genes[match(cohort$gene_id, genes$gene_id)]
+  for (column in c("chrom", "tss1", "start1", "end1", "status", "n_clusters", "shannon_entropy_bits")) {
+    stopifnot(isTRUE(all.equal(genes[[column]], cohort[[column]], tolerance = 1e-12)))
+  }
+  # check the saved low / middle / high groups against the 25th / 75th percentile cutoffs
+  valid_genes <- genes[status == "valid"]
+  cutoffs <- quantile(valid_genes$shannon_entropy_bits, c(0.25, 0.75), names = FALSE, type = 7)
+  expected_groups <- fcase(genes$status != "valid", "excluded",
+    genes$shannon_entropy_bits <= cutoffs[1L], "low",
+    genes$shannon_entropy_bits >= cutoffs[2L], "high", default = "middle")
+  # check the state fractions: between 0 and 1, and state fractions + unlabelled fraction = 1 for each gene
+  fractions <- as.matrix(genes[, paste0("fraction_", states), with = FALSE])
+  stopifnot(identical(genes$entropy_group, expected_groups), all(is.finite(fractions)),
+    all(fractions >= 0 & fractions <= 1),
+    all(abs(rowSums(fractions) + genes$chromhmm_missing_fraction - 1) < 1e-12),
+    # correlation genes = valid genes with a state at every base of the window
+    all(genes$chromhmm_primary_eligible == (genes$status == "valid" & genes$chromhmm_missing_bp == 0)),
+    # boxplot genes = valid genes with a state at the TSS base
+    all(genes$chromhmm_tss_eligible == (genes$status == "valid" & !is.na(genes$chromhmm_tss_state))))
+  primary <- genes[chromhmm_primary_eligible == TRUE]
+  stopifnot(all(correlations$n_genes == nrow(primary)))
+  # recompute each state's Spearman correlation and check it matches the saved one
+  for (state_name in states) {
+    values <- primary[[paste0("fraction_", state_name)]]
+    saved <- correlations[state == state_name]
+    stopifnot(saved$n_genes_with_state == sum(values > 0),
+      abs(saved$spearman_rho - cor(values, primary$shannon_entropy_bits, method = "spearman")) < 1e-12)
+  }
+  list(genes = genes, primary = primary, correlations = correlations,
+    states = states, names = state_names, labels = state_labels, colors = state_colors,
+
+    state_order = correlations[order(spearman_rho), state])
+}
+chromhmm <- load_genomewide_chromhmm(RUN, summary)
+# shared look for the two ChromHMM plots (bold title, no legend), so each can run on its own
+chromhmm_theme <- theme_fiberseq(base_size = 11, overrides = list(
+  plot.title = element_text(face = "bold"), legend.position = "none"))
+```
+
+ChromHMM state fractions for each gene
+```{r chromhmm-table}
+# first rows of the gene table: state at the TSS, unlabelled fraction of the window, and the 18 state fractions
+head(chromhmm$genes[, c("gene_id", "gene_name", "chrom", "strand", "tss1", "n_clusters",
+  "shannon_entropy_bits", "entropy_group", "chromhmm_tss_state", "chromhmm_missing_fraction",
+  paste0("fraction_", chromhmm$states)), with = FALSE])
+```
+
+For each of the 18 states, all genes whose whole window has a state and pair each gene's fraction of the window in that state with its raw entropy. The Spearman correlation ranks the genes by state fraction and by entropy and measures how well the two rankings agree: +1 means the more of the window a state covers, the higher the entropy; −1 means the opposite; 0 means no relationship. Each state is correlated
+
+  - a gene with several states takes part in each of their correlations with its fraction of that
+state: a gene that is 60% Active TSS and 40% TSS flank counts as 0.6 for Active TSS, 0.4 for TSS flank and 0 for
+the other 16 states
+
+Spearman correlation of each state's window fraction with raw entropy, from most positive to most negative
+```{r chromhmm-correlation-table}
+# n_genes = genes used in the correlation; n_genes_with_state = genes with any of that state in the window
+chromhmm$correlations[order(-spearman_rho), .(state, n_genes, n_genes_with_state, spearman_rho)]
+```
+
+```{r chromhmm-correlations, dev='png', dpi=180, fig.width=9, fig.height=7}
+# Start from the saved table, which has one row per state and its Spearman correlation with entropy
+chromhmm_correlations <- copy(chromhmm$correlations)
+chromhmm_correlations[, `:=`(
+  # put the states in order of their correlation, so the most positive one ends up at the top
+  state = factor(state, levels = chromhmm$state_order),
+  # remember the sign, which sets the dot color
+  positive = spearman_rho >= 0,
+  # the value written beside each dot, e.g. "+0.291"
+  rho_label = sprintf("%+.3f", spearman_rho),
+  # place that text just past the dot: to the right for positive values, to the left for negative ones
+  label_x = spearman_rho + fifelse(spearman_rho >= 0, 0.012, -0.012),
+  label_hjust = fifelse(spearman_rho >= 0, 0, 1))]
+# Make the x axis the same width on both sides of 0, with room for the text, rounded up to the next 0.1
+chromhmm_rho_limit <- ceiling((max(abs(chromhmm_correlations$spearman_rho)) + 0.06) * 10) / 10
+chromhmm_correlation_plot <- ggplot(chromhmm_correlations, aes(spearman_rho, state)) +
+  # a vertical line at 0, meaning no correlation
+  geom_vline(xintercept = 0, color = "grey55", linewidth = 0.35) +
+  # a grey line from 0 out to each state's correlation, with a dot at its end
+  geom_segment(aes(x = 0, xend = spearman_rho, yend = state), color = "grey75", linewidth = 0.7) +
+  geom_point(aes(color = positive), size = 2.8) +
+  # the correlation value next to each dot
+  geom_text(aes(x = label_x, label = rho_label, hjust = label_hjust), size = 3.2) +
+  # blue dots for positive correlations, orange for negative
+  scale_color_manual(values = c(`TRUE` = "#397AA8", `FALSE` = "#C45A35"), guide = "none") +
+  scale_x_continuous(limits = c(-chromhmm_rho_limit, chromhmm_rho_limit),
+    breaks = seq(-chromhmm_rho_limit, chromhmm_rho_limit, by = 0.1)) +
+  # show readable state names such as "1. Active TSS" instead of codes such as "1_TssA"
+  scale_y_discrete(labels = chromhmm$labels) +
+  labs(title = "Entropy associations with ChromHMM states",
+    x = "Spearman correlation with raw entropy", y = NULL) + chromhmm_theme
+# Save the PDF in the plots folder, then show the figure in the report
+save_figure(chromhmm_correlation_plot, file.path(PLOTS, "09_chromhmm_entropy_correlations.pdf"),
+  width = 9, height = 7, bg = "white")
+chromhmm_correlation_plot
+```
+
+Entropy distributions by TSS state
+
+Each gene gets the ChromHMM state of the 200 bp bin that contains its TSS
+
+All valid genes with a state at the TSS, and the number of genes in each of the 18 states
+```{r chromhmm-tss-state-table}
+# keep every valid gene with a state at the TSS base; states in Roadmap order 1-18
+chromhmm_tss_genes <- copy(chromhmm$genes[chromhmm_tss_eligible == TRUE])
+chromhmm_tss_genes[, state := factor(chromhmm_tss_state, levels = chromhmm$states)]
+# genes per state; every state must have genes, and every gene must have an entropy
+chromhmm_tss_counts <- table(chromhmm_tss_genes$state)
+stopifnot(!anyNA(chromhmm_tss_genes$state), all(chromhmm_tss_counts > 0L),
+  all(is.finite(chromhmm_tss_genes$shannon_entropy_bits)))
+head(chromhmm_tss_genes[, .(gene_id, gene_name, chrom, tss1, strand, state, n_clusters, shannon_entropy_bits)])
+chromhmm_tss_counts
+```
+
+One violin per state shows the spread of raw entropy of its genes; the black dot is the median. All violins have the
+same width whatever their number of genes, so compare shapes, not sizes.
+
+```{r chromhmm-entropy-distributions, dev='png', dpi=180, fig.width=14, fig.height=6}
+# x-axis labels: state name with its number of genes, e.g. "1. Active TSS (n = ...)"
+chromhmm_tss_labels <- setNames(sprintf("%s (n = %s)", chromhmm$labels[chromhmm$states],
+  format(as.integer(chromhmm_tss_counts[chromhmm$states]), big.mark = ",", trim = TRUE)), chromhmm$states)
+# one violin of raw entropy per state, with a unique color for every state;
+# scale = "width" gives every violin the same width, and the dot marks the median
+chromhmm_entropy_plot <- ggplot(chromhmm_tss_genes, aes(state, shannon_entropy_bits, fill = state)) +
+  geom_violin(scale = "width", width = 0.85, color = "grey25", linewidth = 0.35) +
+  stat_summary(fun = median, geom = "point", size = 1.6, color = "black") +
+  scale_fill_manual(values = chromhmm$colors, guide = "none") +
+  scale_x_discrete(labels = chromhmm_tss_labels, drop = FALSE) +
+  scale_y_continuous(breaks = seq(0, 3, by = 0.5), expand = expansion(mult = c(0.02, 0.06))) +
+  labs(title = "Entropy by ChromHMM state at the TSS", x = NULL, y = "Shannon entropy (bits)") +
+  chromhmm_theme + theme(axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1, size = 8))
+save_figure(chromhmm_entropy_plot, file.path(PLOTS, "10_entropy_by_chromhmm_tss_state.pdf"),
+  width = 14, height = 6, bg = "white")
+chromhmm_entropy_plot
+```
+
+### 7. Histone ChIP-seq profiles and promoter entropy
+
+Four ENCODE GM12878 histone ChIP-seq tracks are used: H3K4me3, H3K27ac, H3K27me3 and H3K9me3, each as fold
+change over the input control on GRCh38
+
+  - for every gene, the signal from 2 kb upstream to 2 kb downstream of the TSS is averaged in 50 bp bins
+    (80 bins per mark). Minus-strand genes are flipped, so upstream is always on the left
+
+```{r histone-profile-data, results='hide'}
+
+# read the saved histone files written by extract_histone_profiles.py, check them against the entropy table,
+# and return the genes, the signal matrices and the average profiles used by the two plots below
+load_genomewide_histone_profiles <- function(run_dir, cohort) {
+  directory <- file.path(run_dir, "histone_chip")
+  # settings: how the signal was extracted; genes: one row per valid gene, ordered by entropy;
+  # coverage: how many bases of each gene's ±2 kb have signal; profiles: average signal per group and bin;
+  # limits: the color cap of each mark's heatmap
+  settings <- jsonlite::read_json(file.path(directory, "parameters.json"), simplifyVector = TRUE)
+  genes <- fread(file.path(directory, "genes.tsv"))
+  coverage <- fread(file.path(directory, "signal_coverage.tsv"))
+  profiles <- fread(file.path(directory, "average_profiles.tsv"))
+  limits <- fread(file.path(directory, "display_scales.tsv"))
+  marks <- c("H3K4me3", "H3K27ac", "H3K27me3", "H3K9me3")
+  groups <- c("low", "middle", "high")
+  # the files must come from the expected extraction (4 marks, TSS ±2 kb, 50 bp bins) and from this entropy table
+  stopifnot(identical(settings$marks, marks), settings$flank_bp == 2000L,
+    settings$bin_bp == 50L, settings$bins_per_mark == 80L,
+    settings$signal == "fold change over control", settings$assembly == "GRCh38",
+    settings$entropy_sha256 == digest::digest(file = file.path(run_dir,
+      "tables/gene_molecule_cluster_entropy.tsv"), algo = "sha256"))
+  # the gene table must list the valid genes from lowest to highest entropy, with matching values
+  expected <- cohort[status == "valid"][order(shannon_entropy_bits, gene_id)]
+  stopifnot(nrow(genes) == nrow(expected), !anyDuplicated(genes$gene_id))
+  for (column in c("gene_id", "gene_name", "chrom", "strand", "tss1", "n_clusters",
+                   "shannon_entropy_bits", "n_assigned_reads")) {
+    stopifnot(isTRUE(all.equal(genes[[column]], expected[[column]], tolerance = 1e-12)))
+  }
+  # check the saved low / middle / high groups against the 25th / 75th percentile cutoffs
+  cutoffs <- quantile(expected$shannon_entropy_bits, c(.25, .75), type = 7, names = FALSE)
+  expected_groups <- fcase(expected$shannon_entropy_bits <= cutoffs[1L], "low",
+    expected$shannon_entropy_bits >= cutoffs[2L], "high", default = "middle")
+  stopifnot(identical(genes$entropy_group, expected_groups),
+    nrow(coverage) == 4L * nrow(genes), !anyDuplicated(coverage[, .(gene_id, mark)]))
+  # a gene is "complete" for a mark only if all 4,000 bases of its ±2 kb have signal
+  for (mark_name in marks) {
+    audit <- coverage[mark == mark_name][match(genes$gene_id, gene_id)]
+    stopifnot(identical(audit$gene_id, genes$gene_id), all(audit$expected_bp == 4000L),
+      all(as.logical(genes[[paste0(mark_name, "_complete")]]) == (audit$observed_bp == 4000L)),
+      all(audit$max_bin_validation_error <= 5.1e-7, na.rm = TRUE))
+  }
+  # genes in the plots = genes complete for all four marks
+  genes[, plot_eligible := as.logical(plot_eligible)]
+  expected_eligible <- Reduce(`&`, lapply(marks, function(mark)
+    as.logical(genes[[paste0(mark, "_complete")]])))
+  stopifnot(identical(genes$plot_eligible, expected_eligible),
+    sum(expected_eligible) == settings$n_plot_genes)
+  # the deepTools matrix: 6 BED columns, then 80 bins for each of the 4 marks (320 signal columns), one row per gene
+  matrix_file <- file.path(directory, "tss_histone_matrix.gz")
+  matrix_table <- fread(matrix_file, skip = 1L, header = FALSE)
+  stopifnot(ncol(matrix_table) == 326L, nrow(matrix_table) == nrow(genes),
+    identical(matrix_table[[4L]], genes$gene_id), identical(matrix_table[[6L]], genes$strand),
+    all(matrix_table[[2L]] == genes$tss1 - 1L), all(matrix_table[[3L]] == genes$tss1))
+  raw_matrix <- as.matrix(matrix_table[, 7:326, with = FALSE])
+  selected <- genes[plot_eligible == TRUE]
+  selected[, entropy_group := factor(entropy_group, levels = groups)]
+  # cut the wide matrix into one gene x 80-bin matrix per mark, keeping only the plotted genes
+  values <- setNames(lapply(seq_along(marks), function(i) {
+    signal <- raw_matrix[expected_eligible, (i - 1L) * 80L + seq_len(80L), drop = FALSE]
+    rownames(signal) <- selected$gene_id
+    stopifnot(all(is.finite(signal)), all(signal >= 0))
+    signal
+  }), marks)
+  group_counts <- table(selected$entropy_group)
+  stopifnot(all(group_counts > 0L), nrow(profiles) == 960L, nrow(limits) == 4L)
+  # recompute the average profiles and color caps from the matrix and check they match the saved ones
+  for (mark_name in marks) {
+    for (group_name in groups) {
+      saved <- profiles[mark == mark_name & entropy_group == group_name][order(bin_center)]
+      expected_means <- colMeans(values[[mark_name]][selected$entropy_group == group_name, , drop = FALSE])
+      stopifnot(nrow(saved) == 80L, all(saved$bin_center == seq(-1975, 1975, 50)),
+        all(saved$n_genes == group_counts[group_name]),
+        max(abs(saved$mean_fold_change - expected_means)) < 1e-10)
+    }
+    stopifnot(abs(limits[mark == mark_name, color_max_p99] -
+      quantile(log2(1 + values[[mark_name]]), .99, type = 7, names = FALSE)) < 1e-10)
+  }
+  profiles[, `:=`(mark = factor(mark, levels = marks),
+    entropy_group = factor(entropy_group, levels = groups))]
+  list(genes = selected, matrices = values, profiles = profiles, limits = limits,
+    marks = marks, groups = groups, counts = group_counts, settings = settings)
+}
+histone <- load_genomewide_histone_profiles(RUN, summary)
+# entropy-group colors shared by both histone figures (average profiles and heatmap), so either can run on its own
+histone_group_colors <- c(low = "#397AA8", middle = "#888888", high = "#C45A35")
+```
+
+## Average histone profiles
+
+Each curve is the average ChIP fold change over all promoters in one entropy group, in 50 bp bins. Grey shading is the TSS window used for entropy, and the dashed line is the TSS
+
+```{r histone-average-profile-table}
+# first rows of the average-profile table; bin_center is the distance from the TSS
+head(histone$profiles[order(mark, entropy_group, bin_center)])
+```
+
+```{r histone-average-profiles, dev='png', dpi=180, fig.width=13, fig.height=4}
+# legend labels: entropy group with its number of promoters
+histone_group_labels <- setNames(sprintf("%s entropy (n = %s)", c("Low", "Middle", "High"),
+  format(as.integer(histone$counts), big.mark = ",", trim = TRUE)), histone$groups)
+# one line per entropy group, one panel per mark; grey shading = the ±500 bp entropy window, dashed line = TSS
+histone_profile_plot <- ggplot(histone$profiles,
+  aes(bin_center, mean_fold_change, color = entropy_group)) +
+  annotate("rect", xmin = -500, xmax = 500, ymin = -Inf, ymax = Inf,
+    fill = "grey93", color = NA) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey45", linewidth = .3) +
+  geom_line(linewidth = .65) +
+  facet_wrap(~mark, nrow = 1, scales = "free_y") +
+  scale_color_manual(values = histone_group_colors, labels = histone_group_labels, name = NULL) +
+  scale_x_continuous(limits = c(-2000, 2000), breaks = c(-2000, 0, 2000),
+    labels = c("−2 kb", "TSS", "+2 kb"), expand = expansion(mult = .035)) +
+  scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0, .05))) +
+  labs(title = "Histone signal across promoter entropy groups", x = "Distance from TSS",
+    y = "Mean fold change over control") +
+  theme_fiberseq(base_size = 11, overrides = list(legend.position = "bottom",
+    plot.title = element_text(face = "bold"), strip.background = element_blank(),
+    strip.text = element_text(face = "bold"), panel.spacing = grid::unit(6, "mm"),
+    plot.margin = margin(8, 15, 8, 8)))
+# cairo_pdf so the "−" sign in the axis labels is drawn correctly in the PDF
+save_figure(histone_profile_plot, file.path(PLOTS, "11_histone_average_profiles.pdf"),
+  width = 13, height = 4, bg = "white", device = grDevices::cairo_pdf)
+histone_profile_plot
+```
+
+histone heatmaps ordered by entropy
+
+  - every heatmap row is the same promoter across all four mark, ordered byincreasing raw entropy from top to bottom
+
+```{r histone-entropy-heatmap, dev='png', dpi=180, fig.width=14, fig.height=10.5}
+# Assemble aligned heatmaps with an entropy strip and raw-signal average profiles.
+# Heatmaps share rows and entropy-group splits; each mark keeps its own color scale.
+build_histone_entropy_heatmap <- function(data, group_colors) {
+  stopifnot(requireNamespace("ComplexHeatmap", quietly = TRUE),
+    requireNamespace("circlize", quietly = TRUE))
+  # row-group titles: group name and its number of promoters
+  group_titles <- sprintf("%s\nn = %s", c("Low", "Middle", "High"),
+    format(as.integer(data$counts), big.mark = ",", trim = TRUE))
+  # left strip: each promoter's entropy, white (0 bits) to dark blue (highest)
+  entropy_colors <- circlize::colorRamp2(c(0, max(data$genes$shannon_entropy_bits) / 2,
+    max(data$genes$shannon_entropy_bits)), c("#F7FBFF", "#6BAED6", "#08306B"))
+  entropy_matrix <- matrix(data$genes$shannon_entropy_bits, ncol = 1L,
+    dimnames = list(data$genes$gene_id, "Entropy"))
+  # the empty top/bottom annotations reserve the same space the marks use for their profile and axis,
+  # so all heatmap bodies line up; rows stay in entropy order and are split into low / middle / high
+  combined <- ComplexHeatmap::Heatmap(entropy_matrix, name = "Entropy", col = entropy_colors,
+    width = grid::unit(7, "mm"), column_title = "Entropy\n(bits)",
+    column_title_gp = grid::gpar(fontsize = 10),
+    top_annotation = ComplexHeatmap::HeatmapAnnotation(
+      empty_profile = ComplexHeatmap::anno_empty(height = grid::unit(32, "mm"), border = FALSE),
+      show_annotation_name = FALSE),
+    bottom_annotation = ComplexHeatmap::HeatmapAnnotation(
+      empty_axis = ComplexHeatmap::anno_empty(height = grid::unit(10, "mm"), border = FALSE),
+      show_annotation_name = FALSE),
+    cluster_rows = FALSE, cluster_columns = FALSE, cluster_row_slices = FALSE,
+    row_order = seq_len(nrow(data$genes)), row_split = data$genes$entropy_group,
+    row_gap = grid::unit(1, "mm"), row_title = group_titles, row_title_rot = 0,
+    row_title_gp = grid::gpar(fontsize = 10), show_row_names = FALSE, show_column_names = FALSE,
+    use_raster = TRUE, raster_device = "png", raster_device_param = list(type = "cairo"),
+    raster_quality = 2, raster_resize_mat = FALSE, raster_by_magick = FALSE,
+    heatmap_legend_param = list(title = "Entropy (bits)", direction = "horizontal",
+      legend_width = grid::unit(32, "mm"), at = c(0, 1, 2, 2.5)))
+  # add one heatmap per mark to the right of the entropy strip
+  for (mark_name in data$marks) {
+    raw <- data$matrices[[mark_name]]
+    # green color scale from 0 to this mark's 99th-percentile cap
+    cap <- data$limits[mark == mark_name, color_max_p99]
+    palette <- circlize::colorRamp2(c(0, cap / 2, cap), c("#F7FCF5", "#74C476", "#00441B"))
+    # the three average-profile curves drawn above the heatmap (one column per entropy group)
+    means <- vapply(data$groups, function(group_name)
+      data$profiles[mark == mark_name & entropy_group == group_name][order(bin_center), mean_fold_change],
+      numeric(80L))
+    maximum <- max(means) * 1.05
+    axis_ticks <- pretty(c(0, maximum), n = 3)
+    axis_ticks <- axis_ticks[axis_ticks >= 0 & axis_ticks <= maximum]
+    profile_name <- paste0("profile_", mark_name)
+    top <- do.call(ComplexHeatmap::HeatmapAnnotation, c(setNames(list(
+      ComplexHeatmap::anno_lines(means, gp = grid::gpar(col = unname(group_colors[data$groups]), lwd = 1.6),
+        ylim = c(0, maximum), extend = 0, border = FALSE, add_points = FALSE,
+        axis_param = list(at = axis_ticks, labels = format(axis_ticks, trim = TRUE),
+          gp = grid::gpar(fontsize = 8)), height = grid::unit(32, "mm"))), profile_name),
+      list(show_annotation_name = FALSE)))
+    # empty strip under the heatmap; the "−2 kb / TSS / +2 kb" labels are written into it when drawing
+    bottom <- do.call(ComplexHeatmap::HeatmapAnnotation, c(setNames(list(
+      ComplexHeatmap::anno_empty(height = grid::unit(10, "mm"), border = FALSE)),
+      paste0("position_", mark_name)), list(show_annotation_name = FALSE)))
+    # the heatmap itself: log2(1 + fold change), rows in entropy order, no clustering
+    panel <- ComplexHeatmap::Heatmap(log2(1 + raw), name = mark_name, col = palette,
+      column_title = mark_name, column_title_gp = grid::gpar(fontsize = 12, fontface = "bold"),
+      top_annotation = top, bottom_annotation = bottom,
+      cluster_rows = FALSE, cluster_columns = FALSE, cluster_row_slices = FALSE,
+      show_row_names = FALSE, show_column_names = FALSE,
+      use_raster = TRUE, raster_device = "png", raster_device_param = list(type = "cairo"),
+      raster_quality = 2, raster_resize_mat = FALSE, raster_by_magick = FALSE,
+      heatmap_legend_param = list(title = paste0(mark_name, "\nlog2(1 + fold change)"),
+        direction = "horizontal", legend_width = grid::unit(38, "mm"),
+        at = c(0, cap / 2, cap), labels = c("0", sprintf("%.2f", cap / 2), paste0("≥", sprintf("%.2f", cap)))))
+    combined <- combined + panel
+  }
+  list(heatmaps = combined, marks = data$marks, group_colors = group_colors,
+    n_genes = nrow(data$genes), n_groups = length(data$groups))
+}
+
+# Draw the complete figure and add shared TSS/window guides without changing data.
+# The same drawing function is used for the PDF and the report's temporary PNG.
+draw_histone_entropy_heatmap <- function(figure) {
+  group_legend <- ComplexHeatmap::Legend(title = "Average profiles: mean fold change over control",
+    labels = c("Low entropy", "Middle entropy", "High entropy"), type = "lines",
+    legend_gp = grid::gpar(col = unname(figure$group_colors), lwd = 2),
+    direction = "horizontal", title_position = "topleft", nrow = 1)
+  drawn <- ComplexHeatmap::draw(figure$heatmaps, merge_legends = FALSE,
+    heatmap_legend_side = "bottom", annotation_legend_side = "top",
+    annotation_legend_list = list(group_legend),
+    legend_gap = grid::unit(8, "mm"),
+    ht_gap = grid::unit(8, "mm"), padding = grid::unit(c(6, 5, 5, 5), "mm"))
+  # Confirm the rendered row order, including entropy-group slices, is unchanged.
+  for (panel_name in c("Entropy", figure$marks)) {
+    actual_order <- unlist(ComplexHeatmap::row_order(drawn, name = panel_name), use.names = FALSE)
+    stopifnot(identical(as.integer(actual_order), seq_len(figure$n_genes)))
+  }
+  # in each average-profile panel: grey shading over the ±500 bp window and a dashed line at the TSS
+  for (mark_name in figure$marks) {
+    ComplexHeatmap::decorate_annotation(paste0("profile_", mark_name), {
+      grid::grid.rect(x = .5, width = .25, gp = grid::gpar(fill = "#80808015", col = NA))
+      grid::grid.lines(x = c(.5, .5), y = c(0, 1), gp = grid::gpar(col = "grey50", lty = 2, lwd = .7))
+    })
+    # inside each heatmap body: dashed line at the TSS (x = 0.5) and dotted lines at ±500 bp (x = 0.375, 0.625)
+    for (slice_index in seq_len(figure$n_groups)) {
+      ComplexHeatmap::decorate_heatmap_body(mark_name, {
+        for (x in c(.375, .5, .625)) {
+          grid::grid.lines(x = c(x, x), y = c(0, 1),
+            gp = grid::gpar(col = "#30303099", lty = if (x == .5) 2 else 3, lwd = .6))
+        }
+      }, slice = slice_index)
+    }
+    ComplexHeatmap::decorate_annotation(paste0("position_", mark_name), {
+      grid::grid.text(c("−2 kb", "TSS", "+2 kb"), x = c(0, .5, 1), y = .72,
+        hjust = c(0, .5, 1), gp = grid::gpar(fontsize = 9))
+      grid::grid.text("Distance from TSS", x = .5, y = .16, gp = grid::gpar(fontsize = 9))
+    })
+  }
+}
+# build once, save the PDF, then draw the same figure in the report
+histone_heatmap <- build_histone_entropy_heatmap(histone, histone_group_colors)
+save_figure(histone_heatmap, file.path(PLOTS, "12_histone_profiles_entropy_heatmap.pdf"),
+  width = 14, height = 10.5, bg = "white", device = grDevices::cairo_pdf,
+  draw = draw_histone_entropy_heatmap)
+draw_histone_entropy_heatmap(histone_heatmap)
+```
+
+# Selected-gene m6A and footprint plots
+
+Example genes: the three highest-entropy genes, plus the three lowest-entropy genes that still have more than one cluster. Genes with a single cluster all have entropy 0, so they are skipped
+
+| Selection | Gene | Clusters | Reads | Entropy (bits) |
+|-----------|------|----------|-------|----------------|
+| Highest entropy | ZC2HC1A | 6 | 770 | 2.523 |
+| Highest entropy | C18orf21 | 6 | 729 | 2.460 |
+| Highest entropy | YWHAG | 6 | 560 | 2.322 |
+| Lowest entropy (>1 cluster) | TMEM244 | 2 | 804 | 0.230 |
+| Lowest entropy (>1 cluster) | PCDHA1 | 2 | 320 | 0.231 |
+| Lowest entropy (>1 cluster) | ACTL8 | 2 | 537 | 0.238 |
+
+
+```{r example-selection, results='hide'}
+# pick the example genes: the n_high highest-entropy genes, plus the n_low lowest-entropy genes that still have
+# more than one cluster (genes with one cluster all have entropy 0 and are skipped)
+select_genomewide_entropy_examples <- function(summary, n_high = 3L, n_low = 3L) {
+  summary <- data.table::as.data.table(summary)
+  for (n in c(n_high, n_low)) stopifnot(length(n) == 1L, is.finite(n), n >= 1L, n == as.integer(n))
+  valid <- summary[status == "valid" & n_clusters > 1L]
+  stopifnot(nrow(valid) >= n_high + n_low)
+  # highest entropy first / lowest entropy first; gene ID breaks ties
+  high <- head(valid[order(-shannon_entropy_bits, gene_id)], n_high)
+  low <- head(valid[order(shannon_entropy_bits, gene_id)], n_low)
+  data.table::rbindlist(list(data.table::copy(high)[, selection := "High entropy"],
+    data.table::copy(low)[, selection := "Lowest entropy with >1 cluster"]))
+}
+
+examples <- select_genomewide_entropy_examples(summary, params$highest_genes, params$lowest_genes)
+```
+
+
+
+```{r example-table, results='asis'}
+knitr::kable(examples[, .(Selection = selection, Gene = gene_name, `Gene ID` = gene_id,
+  Chromosome = chrom, TSS = tss1, Strand = strand, Reads = n_assigned_reads,
+  Clusters = n_clusters, `Raw entropy` = shannon_entropy_bits, `Figures` = 2L)],
+  format = "pipe", digits = 3, row.names = FALSE)
+```
+
+```{r example-data, results='hide'}
+# shared loaders and figure functions: assemble_region_m6a() (parsing_footprints_functions.r); extract_nucleosomes(),
+# cache_footprint_tracks(), region_footprints(), sample_palette(), fiberseq_tables() and
+# plot_fiberseq_profiles() (leiden_manhattan_plots.r); plot_smf_reads(), plot_m6a_read_figure() and save_figure() (plotting_functions.r)
+source(file.path(PROJECT, "code/parsing_functions/parsing_footprints_functions.r"))
+source(file.path(PROJECT, "code/clustering_methods/Leiden_Manhattan/leiden_manhattan_plots.r"))
+# rtracklayer (bigWig signal tracks of the QTL figures) needs the dimelo libcurl
+dyn.load(file.path(dirname(PROJECT), "envs/dimelo/lib/libcurl.so.4"), local = FALSE)
+# pooled FiberHMM TF footprint tracks (10-30, 40-60 and 60-80 bp files) read by cache_footprint_tracks()
+FOOTPRINT_TRACKS_DIR <- "/project/spott/1_Shared_projects/LCL_Fiber_seq/FiberHMM/merged/combined/joint_trained_tracks"
+# colors of all 31 samples, so a sample has the same color in every figure
+SAMPLE_COLORS <- sample_palette(samples$sample_name)
+# Embed every example figure with a gene-specific label and record it for the final check.
+example_figure_log <- new.env(parent = emptyenv())
+example_figure_log$entries <- list()
+report_preview <- function(gene_name, figure) {
+  if (!isTRUE(getOption("knitr.in.progress"))) return(NULL)
+  force(gene_name)
+  force(figure)
+  list(dpi = 180, embed = function(path) {
+    stopifnot(file.exists(path), file.info(path)$size > 0)
+    cat(sprintf("\n\n![%s: %s](%s)\n\n", gene_name, figure, knitr::image_uri(path)))
+    example_figure_log$entries[[length(example_figure_log$entries) + 1L]] <-
+      data.table(gene_name = gene_name, figure = figure)
+  })
+}
+
+# a gene's TSS ±500 bp window as a region row; plot_anchor() puts the TSS at 0 and flips minus-strand genes
+gene_region <- function(gene) {
+  data.frame(region_id = gene$gene_id, chr = gene$chrom, start = gene$start1 - 1L, end = gene$end1,
+    analysis_start = gene$start1, analysis_end = gene$end1, width = gene$end1 - gene$start1 + 1L,
+    region_type = "promoter", strand = gene$strand, tss = gene$tss1, annotation = "")
+}
+
+# load everything one example gene's figures need: its reads' m6A calls, saved clusters and footprints
+load_genomewide_entropy_example <- function(gene, samples) {
+  stopifnot(nrow(gene) == 1L, gene$status == "valid", gene$n_clusters > 1L,
+    gene$k == 15L, gene$resolution == 0.5, gene$start1 == gene$tss1 - 500L,
+    gene$end1 == gene$tss1 + 500L)
+  # re-read the m6A calls of every read spanning TSS ±500 bp in all 31 samples (same reads as the clustering)
+  region <- gene_region(gene)
+  assembled <- assemble_region_m6a(as.data.frame(samples), region, full_span = TRUE,
+    positions = seq.int(gene$start1, gene$end1))
+  # the saved cluster of each read, in the saved plotting order
+  assignments <- data.table::fread(gene$assignment_file,
+    colClasses = c(RID = "character", cluster = "character"))[order(clustered_row)]
+  metadata <- assembled$rids_df[match(assignments$RID, assembled$rids_df$RID), ]
+  # the re-read reads must be exactly the clustered reads, and their entropy must match the saved entropy
+  stopifnot(nrow(assignments) == gene$n_assigned_reads, !anyDuplicated(assignments$RID),
+    setequal(assignments$RID, assembled$rids_df$RID),
+    identical(assignments$clustered_row, seq_len(nrow(assignments))),
+    all(assignments$sample_name == metadata$sample_name), all(assignments$start == metadata$start),
+    all(assignments$end == metadata$end), ncol(assembled$met_mat) == 1001L)
+  proportions <- as.numeric(table(assignments$cluster)) / nrow(assignments)
+  stopifnot(length(proportions) == gene$n_clusters,
+    abs(-sum(proportions * log2(proportions)) - gene$shannon_entropy_bits) < 1e-10)
+  # one row per read for the plots, in the saved order, with its span, sample and cluster
+  rows <- data.frame(RID = assignments$RID, cluster = factor(assignments$cluster, levels = unique(assignments$cluster)),
+    start = assignments$start, end = assignments$end, sample_name = assignments$sample_name)
+  # nucleosomes of the reads (fibertools 130-160 bp, extract_nucleosomes()) and their pooled FiberHMM TF
+  # footprints (region_footprints(), each footprint once); the footprint caches go to a temporary folder
+  nucleosomes <- extract_nucleosomes(as.data.frame(samples), region, assembled$rids_df)
+  cache_dir <- tempfile("footprint_tracks_")
+  on.exit(unlink(cache_dir, recursive = TRUE), add = TRUE)
+  caches <- cache_footprint_tracks(region, FOOTPRINT_TRACKS_DIR, cache_dir, workers = 3L, reuse = FALSE)
+  tf <- region_footprints(caches, region, assembled$rids_df)$records
+  columns <- c("RID", "start", "end", "track")
+  footprints <- rbind(nucleosomes[, columns], tf[, columns])
+  stopifnot(all(footprints$track %in% LCL_FOOTPRINT_TRACKS))
+  list(gene = gene, region = region, assembled = assembled, rows = rows, footprints = footprints)
+}
+```
+
+```{r gene-examples, results='asis'}
+# for each example gene: a heading, load its reads, then save (and show) the m6A heatmap and the footprint figure,
+# drawn by the shared plot_m6a_read_figure() (plotting_functions.r) and plot_smf_reads() (plotting_functions.r);
+# PDFs go to plots/examples/<gene>_<gene_id>/
+for (gene_index in seq_len(nrow(examples))) {
+  gene <- examples[gene_index]
+  cat(sprintf("\n\n## %s\n\n", gene$gene_name))
+  example <- load_genomewide_entropy_example(gene, samples)
+  rows <- example$rows
+  directory <- file.path(PLOTS, "examples", paste(gene$gene_name, gene$gene_id, sep = "_"))
+  title <- sprintf("%s | H = %.3f bits | %d clusters", gene$gene_name, gene$shannon_entropy_bits, gene$n_clusters)
+  # colors of the samples present for this gene
+  sample_colors <- SAMPLE_COLORS[names(SAMPLE_COLORS) %in% sub("_.*$", "", rows$sample_name)]
+  # m6A heatmap: every read in its saved cluster and saved order, per-cluster m6A fraction on top,
+  # dashed orange line at the TSS
+  plot_m6a_read_figure(list(assignments = rows, site_met_mat = example$assembled$met_mat), sample_colors,
+    file = file.path(directory, "m6a_heatmap.pdf"), width = 10, height = 6 + 0.55 * nlevels(rows$cluster),
+    region = example$region, title = title, heatmap_options = list(column_title_gp = grid::gpar(fontsize = 12)),
+    lines = data.frame(pos = gene$tss1, col = "#D55E00", lty = 2, lwd = 1), legend_padding = 22,
+    read_order = rows$RID, preview = report_preview(gene$gene_name, "Clustered m6A heatmap"))
+  # footprint figure: every read with its nucleosomes and TF footprints, one facet per saved cluster
+  save_figure(plot_smf_reads(list(assignments = rows, region = example$region), example$footprints,
+    sample_colors) + labs(title = title), file.path(directory, "footprints.pdf"), width = 10,
+    height = 0.03 * nrow(rows) + 3.5 + 0.3 * nlevels(rows$cluster), limitsize = FALSE, bg = "white",
+    preview = report_preview(gene$gene_name, "Clustered footprints"))
+  # free the memory before the next gene
+  rm(example)
+}
+```
+
+# LCL-relevant high-entropy genes with QTLs
+
+```{r qtl-data, results='hide'}
+# signal tracks drawn in the QTL m6A heatmaps, and the colors used for QTLs and genotype groups
+QTL_SIGNAL_FILES <- c(DNase = "/project/spott/cshan/annotations/LCL_public_data/DNase.ENCFF743ULW.bigWig",
+  `GRO-cap +` = "/project/spott/cshan/annotations/LCL_public_data/GRO-cap/GRO_cap_ENCFF799JUK.bigWig",
+  `GRO-cap -` = "/project/spott/cshan/annotations/LCL_public_data/GRO-cap/ENCFF368RBW.bigWig")
+QTL_SIGNAL_COLORS <- c(DNase = "#1B7837", `GRO-cap sense` = "grey50", `GRO-cap antisense` = "grey50")
+QTL_COLOR <- "#984EA3"
+# Genotype groups and colors of plot_snp_genotype_molecules() (parsing_functions/plotting_functions.r)
+QTL_ALLELE_COLORS <- c(`hom REF` = "#E6550D", `het: REF read` = "#FDBE85", `het: ALT read` = "#9ECAE1",
+  `hom ALT` = "#3182BD", Unassigned = "grey92")
+
+# Short QTL names for figure labels; eQTL/sQTL without "(other gene)" are QTLs of this gene
+short_qtl_label <- function(qtl) {
+  qtl <- sub(" \\(this gene\\)$", "", sub("^(GTEx|Battle) ", "", qtl))
+  qtl <- sub(" \\(Grubert, distal\\)$", " (distal)", sub(" \\((Grubert|del Rosario)\\)$", "", qtl))
+  sub("^methylation QTL$", "meQTL", qtl)
+}
+
+# One row per SNV for window_snps(): the ID carries the rsID and every QTL at that SNV
+qtl_heatmap_variants <- function(qtls, gene) {
+  snvs <- qtls[gene_id == gene$gene_id, .(qtl = paste(unique(short_qtl_label(qtl)), collapse = "; ")),
+    by = .(chrom, pos, tss_offset, rsid, ref, alt)][order(tss_offset)]
+  stopifnot(nrow(snvs) > 0L, !anyDuplicated(snvs$pos))
+  data.frame(chr = snvs$chrom, pos = snvs$pos, ref = snvs$ref, alt = snvs$alt,
+    variant_id = sprintf("%s [%s]", snvs$rsid, snvs$qtl), tss_offset = snvs$tss_offset, rsid = snvs$rsid)
+}
+
+# Genotype group of every read of the 27 phased samples at each QTL SNV, the four groups of plot_snp_genotype_molecules(),
+# from the shared pair_genotype_calls() (plotting_functions.r): hom REF / hom ALT by the donor's phased-VCF GT;
+# a heterozygous donor's read is a REF or ALT read by its HiPhase haplotag (read-level phasing, LCL_phasing.r).
+# Reads of the 4 unphased samples are left out. Unassigned: heterozygous donors' reads without a haplotag in the
+# phase block holding the SNV, and donors without a called GT
+qtl_read_groups <- function(example, variants, manifest) {
+  reads <- example$assembled$rids_df
+  reads <- reads[reads$sample_name %in% manifest$sample_name, , drop = FALSE]
+  groups <- lapply(seq_len(nrow(variants)), function(i) {
+    v <- variants[i, ]
+    calls <- pair_genotype_calls(data.frame(region_id = paste(example$gene$gene_name, v$rsid, sep = "_"),
+      chr = v$chr, focal_pos = v$pos, ref = v$ref, alt = v$alt), manifest,
+      reads = data.frame(sample_name = reads$sample_name, read_name = reads$original_RID))
+    allele <- calls$alleles$allele[match(paste(reads$sample_name, reads$original_RID),
+      paste(calls$alleles$sample_name, calls$alleles$read_name))]
+    genotype <- calls$calls$genotype[match(reads$sample_name, calls$calls$sample_name)]
+    factor(data.table::fcase(genotype == "hom_ref", "hom REF", genotype == "hom_alt", "hom ALT",
+      genotype == "het" & allele %in% "ref", "het: REF read", genotype == "het" & allele %in% "alt", "het: ALT read",
+      default = "Unassigned"), levels = names(QTL_ALLELE_COLORS))
+  })
+  data.frame(RID = reads$RID, setNames(groups, variants$rsid), check.names = FALSE)
+}
+
+# DNase and strand-aware GRO-cap per base of the TSS ±500 bp window, in genomic order (0 where a bigWig has no value)
+qtl_signal_tracks <- function(gene) {
+  positions <- seq.int(gene$start1, gene$end1)
+  window <- GenomicRanges::GRanges(gene$chrom, IRanges::IRanges(gene$start1, gene$end1))
+  values <- lapply(QTL_SIGNAL_FILES, function(file) {
+    signal <- rtracklayer::import(file, which = window)
+    per_base <- numeric(length(positions))
+    for (i in seq_along(signal)) {
+      covered <- positions >= GenomicRanges::start(signal)[i] & positions <= GenomicRanges::end(signal)[i]
+      # the minus-strand GRO-cap bigWig stores counts as negative values
+      per_base[covered] <- abs(signal$score[i])
+    }
+    per_base
+  })
+  sense <- if (gene$strand == "+") "GRO-cap +" else "GRO-cap -"
+  list(DNase = values$DNase, `GRO-cap sense` = values[[sense]],
+    `GRO-cap antisense` = values[[setdiff(c("GRO-cap +", "GRO-cap -"), sense)]])
+}
+
+# the two QTL example genes, and the QTL SNVs inside every gene's TSS ±500 bp window
+qtl_genes <- data.table(group = "High entropy", gene_name = c("POU2AF1", "IL21R"))
+qtls <- fread(file.path(TABLES, "window_qtl_variants.tsv"), colClasses = c(target_gene = "character"))
+qtl_examples <- merge(qtl_genes, valid, by = "gene_name", sort = FALSE)
+stopifnot(nrow(qtl_examples) == nrow(qtl_genes), all(qtl_examples$gene_id %in% qtls$gene_id))
+# the 27 phased samples (allele_specific_sample_manifest(), plotting_functions.r) and the paths the shared
+# genotype figure plot_snp_genotype_molecules() needs; root only names per-sample files that are not read here
+QTL_CONFIG <- list(root = file.path(PROJECT, "LCL_project/co-accessibility/CRE_co-accessibility_FIRE"),
+  fire_root = "/project/spott/1_Shared_projects/LCL_Fiber_seq/FIRE/results",
+  tabix = "/project/spott/cshan/envs/dimelo/bin/tabix", code_root = file.path(PROJECT, "code"))
+phased_manifest <- allele_specific_sample_manifest(QTL_CONFIG)
+stopifnot(nrow(phased_manifest) == 27L, all(phased_manifest$sample_name %in% samples$sample_name))
+# gene tracks of the genotype figures (plotting_functions.r)
+gene_models <- load_canonical_gene_models("/project/spott/cshan/annotations/gencode.v46.annotation.gtf.gz")
+```
+
+
+
+
+```{r qtl-example-table, results='asis'}
+# the two QTL genes, with the number of QTL SNVs in each window and the QTL sources
+qtl_summary <- qtls[gene_id %in% qtl_examples$gene_id, .(`QTL SNVs` = uniqueN(pos),
+  QTLs = paste(sort(unique(qtl)), collapse = "; ")), by = gene_id]
+knitr::kable(merge(qtl_examples, qtl_summary, by = "gene_id", sort = FALSE)[, .(Selection = group,
+  Gene = gene_name, `Gene ID` = gene_id, Chromosome = chrom, TSS = tss1, Strand = strand,
+  Reads = n_assigned_reads, Clusters = n_clusters, `Raw entropy` = shannon_entropy_bits,
+  `QTL SNVs`, Figures = 2L + 4L * `QTL SNVs`, QTLs)],
+  format = "pipe", digits = 3, row.names = FALSE)
+```
+
+QTL SNVs inside each gene's TSS ±500 bp window (bp from the TSS, + = downstream)
+
+| Gene | SNV | bp from TSS | REF>ALT | QTL type |
+|------|-----|-------------|---------|----------|
+| POU2AF1 | rs7111520 | +389 | G>A | splicing QTL of POU2AF1 (GTEx v8 LCL sQTL) |
+| POU2AF1 | rs11213862 | +261 | C>G | splicing QTL of POU2AF1 (GTEx v8 LCL sQTL) |
+| POU2AF1 | rs3802843 | −214 | A>G | splicing QTL of POU2AF1 (GTEx v8 LCL sQTL); H3K4me1 histone QTL (Grubert 2015) |
+| IL21R | rs2189521 | +71 | C>T | splicing QTL of IL21R (GTEx v8 LCL sQTL) |
+
+
+```{r qtl-examples, results='asis'}
+# for each QTL gene: load its reads, QTL SNVs and read genotype groups (qtl_read_groups()); draw the clustered m6A
+# heatmap and footprint figure, then four figures for every QTL SNV, all with shared functions:
+# plot_m6a_read_figure() and plot_snp_genotype_molecules() (plotting_functions.r), plot_smf_reads(), fiberseq_tables() and
+# plot_fiberseq_profiles() (leiden_manhattan_plots.r). PDFs go to plots/qtl_genes/<gene>_<gene_id>/
+for (gene_index in seq_len(nrow(qtl_examples))) {
+  gene <- qtl_examples[gene_index]
+  cat(sprintf("\n\n## %s (%s)\n\n", gene$gene_name, tolower(gene$group)))
+  example <- load_genomewide_entropy_example(gene, samples)
+  rows <- example$rows
+  region <- example$region
+  variants <- qtl_heatmap_variants(qtls, gene)
+  alleles <- qtl_read_groups(example, variants, phased_manifest)
+  directory <- file.path(PLOTS, "qtl_genes", paste(gene$gene_name, gene$gene_id, sep = "_"))
+  title <- sprintf("%s | H = %.3f bits | %d clusters | %d QTL SNV%s", gene$gene_name, gene$shannon_entropy_bits,
+    gene$n_clusters, nrow(variants), if (nrow(variants) == 1L) "" else "s")
+  sample_colors <- SAMPLE_COLORS[names(SAMPLE_COLORS) %in% sub("_.*$", "", rows$sample_name)]
+  # dashed purple lines at the QTL SNVs (bp from the TSS) in the footprint figures, and the caption listing them
+  qtl_lines <- geom_vline(xintercept = variants$tss_offset, colour = QTL_COLOR, linetype = "dashed", linewidth = 0.4)
+  qtl_caption <- paste0("QTL SNVs (dashed purple lines):\n", paste(sprintf("%+d bp  %s %s>%s", variants$tss_offset,
+    variants$variant_id, variants$ref, variants$alt), collapse = "\n"))
+
+  # clustered m6A heatmap: DNase, GRO-cap and QTL SNV tracks (qtl_signal_tracks(), genomic order) between the
+  # per-cluster m6A profiles and the reads, dashed lines at the QTL SNVs (purple) and the TSS (orange), the SNVs
+  # labeled below; the height leaves about 0.06 inch per character of the vertical SNV labels
+  plot_m6a_read_figure(list(assignments = rows, site_met_mat = example$assembled$met_mat), sample_colors,
+    file = file.path(directory, "m6a_heatmap.pdf"), width = 11.5,
+    height = 7.9 + 0.55 * nlevels(rows$cluster) + 0.06 * max(nchar(variants$variant_id) + 32L),
+    region = region, title = title, heatmap_options = list(column_title_gp = grid::gpar(fontsize = 12)),
+    signals = qtl_signal_tracks(gene), signal_colors = QTL_SIGNAL_COLORS, marks = variants, variants = variants,
+    lines = data.frame(pos = c(variants$pos, gene$tss1), col = c(rep(QTL_COLOR, nrow(variants)), "#D55E00"),
+      lty = 2, lwd = c(rep(0.7, nrow(variants)), 1)),
+    legend_padding = 30, read_order = rows$RID,
+    preview = report_preview(gene$gene_name, "Clustered m6A heatmap with QTLs"))
+  # clustered footprint figure: every read with its nucleosomes and TF footprints, one facet per saved cluster
+  save_figure(plot_smf_reads(list(assignments = rows, region = region), example$footprints, sample_colors) +
+    qtl_lines + labs(title = title, caption = qtl_caption), file.path(directory, "nucleosome_footprints.pdf"),
+    width = 10, height = 0.03 * nrow(rows) + 3.8 + 0.3 * nlevels(rows$cluster) + 0.18 * nrow(variants),
+    limitsize = FALSE, bg = "white", preview = report_preview(gene$gene_name, "Clustered footprints with QTLs"))
+
+  for (snv in variants$rsid) {
+    v <- variants[variants$rsid == snv, ]
+    # genotype group of each read at this SNV; NA = read of one of the 4 unphased samples
+    group <- alleles[[snv]][match(rows$RID, alleles$RID)]
+    stopifnot(!anyNA(group[rows$RID %in% alleles$RID]))
+
+    # genotype m6A figure: the 27 phased samples' reads split into the four genotype groups at the SNV
+    genotype_m6a <- plot_snp_genotype_molecules(region = data.frame(region_id = paste(gene$gene_name, snv, sep = "_"),
+      region_type = "snp", chr = gene$chrom, start = gene$start1 - 1L, end = gene$end1,
+      analysis_start = gene$start1, analysis_end = gene$end1, width = gene$end1 - gene$start1 + 1L,
+      focal_pos = v$pos, focal_snp = snv, ref = v$ref, alt = v$alt,
+      annotation = sprintf("%s | H = %.3f bits | %d clusters | genotype groups at %s", gene$gene_name,
+        gene$shannon_entropy_bits, gene$n_clusters, v$variant_id)),
+      file = file.path(directory, sprintf("m6a_heatmap_genotypes_%s.pdf", snv)),
+      keys = paste(example$assembled$rids_df$sample_name, example$assembled$rids_df$original_RID),
+      snp_label = sprintf("%+d bp from the TSS", v$tss_offset), window_name = "TSS ±500 bp window",
+      config = QTL_CONFIG, models = gene_models)
+    if (isTRUE(getOption("knitr.in.progress"))) save_figure(genotype_m6a$combined, tempfile(fileext = ".pdf"), width = 12,
+      height = genotype_m6a$height, limitsize = FALSE, bg = "white",
+      preview = report_preview(gene$gene_name, paste(snv, "genotype m6A heatmap")))
+
+    # genotype footprint figure: the reads with a genotype group (Unassigned and unphased-sample reads left out),
+    # one facet per group, saved cluster order within a group
+    grouped <- !is.na(group) & group != "Unassigned"
+    split_rows <- rows[grouped, , drop = FALSE]
+    split_rows$cluster <- droplevels(group[grouped])
+    save_figure(plot_smf_reads(list(assignments = split_rows, region = region), example$footprints,
+      SAMPLE_COLORS[names(SAMPLE_COLORS) %in% sub("_.*$", "", split_rows$sample_name)]) + qtl_lines +
+      labs(title = sprintf("%s\nRows split by genotype group at %s %s>%s (%+d bp from TSS)\n%d of %d reads of the 27 phased samples with a group",
+        title, v$variant_id, v$ref, v$alt, v$tss_offset, nrow(split_rows), nrow(alleles)),
+        subtitle = "One row per read; facets and the first bar are the genotype groups", caption = qtl_caption),
+      file.path(directory, sprintf("nucleosome_footprints_genotypes_%s.pdf", snv)), width = 10,
+      height = 0.03 * nrow(split_rows) + 4.3 + 0.3 * nlevels(split_rows$cluster) + 0.18 * nrow(variants),
+      limitsize = FALSE, bg = "white",
+      preview = report_preview(gene$gene_name, paste(snv, "genotype footprints")))
+
+    # cluster composition (AS-FIRE example format): every read of the 27 phased samples with its genotype group,
+    # then heterozygous donors' phased REF and ALT reads only
+    for (het_only in c(FALSE, TRUE)) {
+      categories <- if (het_only) c("het: REF read", "het: ALT read") else names(QTL_ALLELE_COLORS)
+      kept <- as.character(group) %in% categories
+      composition <- rows[kept, , drop = FALSE]
+      composition$allele_label <- as.character(group[kept])
+      composition$sample <- sub("_.*$", "", composition$sample_name)
+      stopifnot(nrow(composition) > 0L)
+      tables <- fiberseq_tables(list(region = region, assignments = composition, allele_levels = categories,
+        site_met_mat = example$assembled$met_mat[composition$RID, , drop = FALSE]), example$footprints,
+        nucleosome_track = "ft_nuc_130-160bp", sample_column = "sample")
+      profiles <- plot_fiberseq_profiles(tables, region, data.frame(pos = variants$pos, label = variants$rsid),
+        cluster_id_palette(levels(rows$cluster)), SAMPLE_COLORS[names(SAMPLE_COLORS) %in% composition$sample],
+        QTL_ALLELE_COLORS[categories], sprintf("%s | H = %.3f bits | %d clusters\n%s %s>%s (%+d bp from TSS) | %s",
+          gene$gene_name, gene$shannon_entropy_bits, gene$n_clusters, v$variant_id, v$ref, v$alt, v$tss_offset,
+          if (het_only) "heterozygous donors' phased REF and ALT reads only" else
+            "genotype group of every read of the 27 phased samples (hom REF, het REF read, het ALT read, hom ALT, Unassigned)"),
+        nucleosome_track = "ft_nuc_130-160bp")
+      save_figure(profiles$plot, file.path(directory, sprintf("allele_proportions%s_%s.pdf",
+        if (het_only) "_het_only" else "", snv)), width = 16, height = profiles$height, bg = "white",
+        preview = report_preview(gene$gene_name, paste(snv,
+          if (het_only) "heterozygous cluster composition" else "all-genotype cluster composition")))
+    }
+  }
+  rm(example)
+}
+```
+
+```{r example-figure-check, results='asis'}
+
+if (isTRUE(getOption("knitr.in.progress"))) {
+expected_figures <- rbind(examples[, .(gene_name, expected = 2L)],
+  merge(qtl_examples[, .(gene_id, gene_name)], qtl_summary, by = "gene_id")[,
+    .(gene_name, expected = 2L + 4L * `QTL SNVs`)])[, .(expected = sum(expected)), by = gene_name]
+embedded_figures <- rbindlist(example_figure_log$entries)
+figure_check <- merge(expected_figures, embedded_figures[, .(embedded = .N), by = gene_name],
+  by = "gene_name", all.x = TRUE, sort = FALSE)
+stopifnot(!anyNA(figure_check$embedded), all(figure_check$expected == figure_check$embedded))
+cat(sprintf("All %d example-gene figures are embedded in this HTML.\n\n", sum(figure_check$embedded)))
+}
+```

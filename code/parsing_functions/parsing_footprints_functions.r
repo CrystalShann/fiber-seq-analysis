@@ -1,4 +1,64 @@
 # parsing_footprints_functions.r
+
+# ---------------------------------------------------------------------------
+# Normalize a region loader's FIRE/linker, nucleosome and TF intervals for the
+# shared plot_smf_reads() renderer. This is a data adapter, not a renderer.
+# TF calls come from fps_infire when supplied, otherwise fps; no additional
+# size, score or FIRE-containment filtering is applied here. Keep the loader's
+# class levels, including absent classes, for stable colors across subsets.
+# ---------------------------------------------------------------------------
+region_footprint_records <- function(res, label_style = c("region", "molecule")) {
+  label_style <- match.arg(label_style)
+  pieces <- list()
+  class_levels <- character()
+  add <- function(d, type, labels = NULL, levels = NULL) {
+    if (is.null(d) || !nrow(d)) return(invisible(NULL))
+    if (is.null(labels)) labels <- as.character(d$class)
+    labels <- rep_len(labels, nrow(d))
+    keep <- !is.na(labels)
+    if (!any(keep)) return(invisible(NULL))
+    type <- rep_len(type, nrow(d))
+    pieces[[length(pieces) + 1L]] <<- data.frame(RID = as.character(d$RID[keep]),
+      start = d$start[keep], end = d$end[keep], class = labels[keep], track_type = type[keep])
+    class_levels <<- unique(c(class_levels, if (is.null(levels)) labels[keep] else levels))
+  }
+  fire <- res$fire
+  if (!is.null(fire) && nrow(fire)) {
+    labels <- as.character(fire$class)
+    types <- ifelse(labels %in% c("FIRE", "FIRE element"), "FIRE", ifelse(labels == "linker", "linker", "nucleosome"))
+    if (label_style == "molecule") {
+      keep <- types != "nucleosome"; fire <- fire[keep, , drop = FALSE]; types <- types[keep]
+      labels <- ifelse(types == "FIRE", "FIRE element", "linker (non-FIRE MSP)")
+    }
+    add(fire, types, labels)
+  }
+  if (!is.null(res$nucs) && nrow(res$nucs)) {
+    labels <- if ("class" %in% names(res$nucs)) as.character(res$nucs$class) else
+      rep(if (is.null(res$nuc_label)) "nucleosome" else res$nuc_label, nrow(res$nucs))
+    add(res$nucs, "nucleosome", labels)
+  }
+  fps <- if (!is.null(res$fps_infire)) res$fps_infire else res$fps
+  if (!is.null(fps) && nrow(fps)) {
+    labels <- if ("class" %in% names(fps)) as.character(fps$class) else rep("TF", nrow(fps))
+    lev <- if (!is.null(res$size_levels)) res$size_levels else
+      if (is.factor(fps$class)) levels(fps$class) else unique(labels[!is.na(labels)])
+    if (label_style == "molecule") {
+      labels <- ifelse(is.na(labels), NA_character_, paste("TF footprint", labels))
+      lev <- paste("TF footprint", lev)
+    }
+    add(fps, "TF", labels, lev)
+  }
+  if (!length(pieces)) return(data.frame(RID = character(), start = numeric(), end = numeric(),
+    class = factor(character()), track_type = character()))
+  out <- do.call(rbind, pieces)
+  out$class <- factor(out$class, levels = class_levels)
+  out
+}
+
+# Historical data-adapter name retained for analysis code; all drawing is done
+# by plot_smf_reads(). Nucleosome labels now come from the loader, not a size bin.
+molecule_tracks <- function(res) region_footprint_records(res, "molecule")
+
 #
 # Shared Fiber-seq m6A/CpG and footprint parsing, read metadata, and methylation
 # matrix functions
@@ -468,8 +528,10 @@ extract_ft_read_info <- function(reads, ft_extracted_file, region, keep_columns 
 # ---------------------------------------------------------------------------
 assemble_region_m6a <- function(sample_table, region, modality = c("m6a", "cpg"),
                                 full_span = FALSE, positions = NULL,
-                                matrix_dir = NULL, reuse = TRUE, m6a_paths = NULL) {
+                                matrix_dir = NULL, reuse = TRUE, m6a_paths = NULL,
+                                allow_empty = FALSE) {
   modality <- match.arg(modality)
+  stopifnot(is.logical(allow_empty), length(allow_empty) == 1L, !is.na(allow_empty))
   label <- c(m6a = "m6A", cpg = "CpG")[[modality]]
   stopifnot(nrow(region) == 1L,
     all(c("sample_name", "fire_dir") %in% names(sample_table)),
@@ -502,7 +564,8 @@ assemble_region_m6a <- function(sample_table, region, modality = c("m6a", "cpg")
     cache <- file.path(region_matrix_dir, paste0(region$region_id, "_", modality, "_matrix.rds"))
     if (reuse && file.exists(cache)) {
       previous <- readRDS(cache)
-      if (identical(previous$signature[names(signature)], signature)) {
+      if (identical(previous$signature[names(signature)], signature) &&
+          identical(isTRUE(previous$signature$allow_empty), allow_empty)) {
         stopifnot(!anyDuplicated(previous$rids_df$RID),
           !full_span || all(previous$rids_df$start <= region$analysis_start),
           !full_span || all(previous$rids_df$end >= region$analysis_end),
@@ -537,8 +600,13 @@ assemble_region_m6a <- function(sample_table, region, modality = c("m6a", "cpg")
   }
   rids_df <- dplyr::bind_rows(metadata_list)
   reads <- dplyr::bind_rows(reads_list)
-  if (nrow(rids_df) < 3L || !nrow(reads))
+  if (!allow_empty && (nrow(rids_df) < 3L || !nrow(reads)))
     stop("Insufficient ", if (full_span) "full-span ", "reads/", label, " sites: ", region$region_id)
+  if (!nrow(rids_df)) rids_df <- data.frame(RID = character(), original_RID = character(),
+    chr = character(), start = integer(), end = integer(), strand = character(),
+    sample_name = character(), score = numeric())
+  if (!nrow(reads)) reads <- data.frame(RID = character(), pos = integer())
+  if (allow_empty) signature$allow_empty <- TRUE
 
   # read x position matrix: 1 = call, 0 = covered without a call
   if (is.null(positions)) positions <- sort(unique(reads$pos))

@@ -539,18 +539,14 @@ eQTLs are rarely found at housekeeping or ubiquitous genes and have limited effe
     Testing association with each decomposed promoter's fractional contribution to its parent found 1,230 promoters with >=1 frQTL. Unlike prQTLs and dprQTLs, frQTLs are more common in low-variable promoters
 
 
-#### Single molecules at the RGS14 and GGNBP2 promoter QTLs
+#### Single molecules at the RGS14 promoter QTL
 
 1. Partial shift example: RGS14
 
   - SNP rs56235845 (chr5:177371039 T/G) affects contributions of decomposed promoters 1 and 2 and still has a noticeable effect on total promoter activity 
 
-2. Compensatory switch example: GGNBP2
 
-    - SNP rs9906189 (chr17:36549567 G/A) shifts the two decomposed promoters in opposite directions, yet total output is essentially unchanged
-
-
-m6A molecules of the 27 phased LCL samples spanning SNP +/- 1 kb, split by donor VCF genotype and, in heterozygous donors, by the base each read carries at the SNP
+m6A molecules of the 27 phased LCL samples spanning SNP +/- 1 kb, split by donor VCF genotype and, in heterozygous donors, by each read's HiPhase haplotag at the SNP
 
 ```{r promoter-qtl-examples, out.width = "100%"}
 QTL_DIR <- file.path(OUT_DIR, "promoter_annotation/plots/promoter_qtl_examples_Einarsson")
@@ -558,13 +554,12 @@ qtl_config <- list(root = file.path(PROJECT, "LCL_project/co-accessibility/CRE_c
   fire_root = file.path(SHARED, "FIRE/results"), tabix = "/project/spott/cshan/envs/dimelo/bin/tabix",
   code_root = file.path(PROJECT, "code"), locus_flank_bp = 1000L)
 qtl_gene_models <- load_canonical_gene_models("/project/spott/cshan/annotations/gencode.v46.annotation.gtf.gz")
-qtl_snps <- data.frame(gene = c("RGS14", "GGNBP2"), snp_id = c("rs56235845", "rs9906189"),
-  chrom = c("chr5", "chr17"), pos = c(177371039L, 36549567L), ref = c("T", "G"), alt = c("G", "A"))
+qtl_snps <- data.frame(gene = "RGS14", snp_id = "rs56235845", chrom = "chr5", pos = 177371039L, ref = "T", alt = "G")
 qtl_examples <- lapply(seq_len(nrow(qtl_snps)), function(i) with(qtl_snps[i, ],
-  plot_snp_genotype_molecules(chrom, pos, ref, alt, snp_id, gene, QTL_DIR,
-    config = qtl_config, models = qtl_gene_models, profile_bars = TRUE)))
+  plot_snp_genotype_molecules(chrom = chrom, pos = pos, ref = ref, alt = alt,
+    snp_id = snp_id, gene = gene, output_dir = QTL_DIR,
+    config = qtl_config, models = qtl_gene_models)))
 knitr::kable(rbindlist(lapply(qtl_examples, function(x)
   x$group_sizes[, .(SNP = x$region$focal_snp, group = cluster, molecules, samples, donors)])))
 knitr::include_graphics(unlist(lapply(qtl_examples, function(x) show_pdf_pages(x$file))))
 ```
-

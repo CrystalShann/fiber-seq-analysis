@@ -1,15 +1,16 @@
-# parsing_functions
+# Shared parsing, statistics, and plotting
 
+## What each script does
 
-
-| File | Contents |
-|---|---|
-| `parsing_footprints_functions.r` | Readers for fibertools / FiberHMM BED files, methylation matrices, per-region extraction, fiber labels and display tracks |
-| `stats_testing_functions.r` | Shared R Fisher tests, BH adjustment, empirical permutation tests, Spearman diagnostics, donor-adjusted LRT/Rao tests and Firth effect estimation |
-| `count_and_test_pairs.py` | Shared Python pair counting, Fisher tests, BH adjustment and co-accessibility effect/expectation summaries |
-| `plotting_functions.r` | Shared colour palettes, ggplot theme, figure saving and plot builders (bar charts, interval tracks, profiles, stacked read-level region panels, read heatmaps); one-call region plots and cCRE-pair co-accessibility figures |
-| `extract_region_result_macrophage.sh` | Cuts one region for one macrophage timepoint into `<out_root>/<outname>/<sample>/parsed/` |
-| `extract_region_result_lcl.sh` | The same for one LCL sample, from tabix slices only |
+- `parsing_footprints_functions.r`: reads fibertools/FiberHMM calls, builds m6A matrices, and loads region-level molecule and footprint data.
+- `fiber_regions.py`: shared Python readers and region-coverage/accessibility functions. Supports full-span or aligned-block coverage and FIRE/footprint overlap rules.
+- `count_and_test_pairs.py`: counts joint accessibility states for region pairs and calculates Fisher tests, BH corrections, and co-accessibility summaries.
+- `stats_testing_functions.r`: shared R statistical helpers for Fisher, permutation, correlation, and donor-adjusted analyses.
+- `plotting_functions.r`: shared colors, themes, figure saving, heatmaps, profiles, molecule tracks, and region/pair figures.
+- `phased_coaccess_plots.r`: draws phased cCRE-pair m6A and footprint tracks in a common molecule order. Its groups are supplied allele labels.
+- `extract_region_result_macrophage.sh`: extracts one macrophage region/timepoint, including a BAM-based FIRE display track.
+- `extract_region_result_lcl.sh`: extracts one LCL region/sample by slicing indexed files.
+- `extract_m6a_tutorial.rmd`: demonstrates the shared readers and plotting functions at the ALAS1 promoter, with m6A heatmap/profile and footprint figures.
 
 Every function has a comment block above it in the source file listing its
 inputs and output. This README gives the overview, the input files the
@@ -29,20 +30,23 @@ Source `parsing_footprints_functions.r` before `plot_region_example()` or
 Load `data.table` for donor regression and grouped statistical summaries;
 separated donor fits additionally require `logistf`.
 
-`plot_group_profile(coordinates = "relative")` and `plot_read_heatmap()` also
-need helpers from `code/clustering_methods/Leiden_Manhattan/leiden_manhattan_plots.r`.
+The coordinate, timepoint and haplotype helpers used by
+`plot_group_profile(coordinates = "relative")` and `plot_m6a_read_figure()` are
+defined here; these functions do not require sourcing the Leiden report helpers.
 
 
 
-Sourced by the Snakemake workflow (`code/snakemake/leiden_manhattan/scripts/common.R`,
-configured in `config/config.yaml`), the Leiden notebooks
-(`leiden_LCL.Rmd`, `marcophage_leiden_manhattan.Rmd`, `testing_clustering_parameters.Rmd`),
-the autocorrelation pipeline (`01_prepare_m6a_input.R`, `06_autocorrelation.Rmd`),
-`fire_frequency/05_vis_fire_freq.Rmd`, `fire_frequency/06_footprints_in_FIRE.Rmd` and
-`TF_enrichment.ipynb`, the topic model (`topic_modelling_functions.r`,
-`topic_model/1_plot_promoter_regions.Rmd`), `nucleosome_positioning/process_nuc_pos.R`
-and `co-accessibility/macrophage/coaccess_macrophage.Rmd`.
-`plotting_functions.r` is also sourced by the plotting scripts of those analyses.
+These helpers are loaded by the Leiden, autocorrelation, FIRE-frequency, topic-model,
+nucleosome-positioning, Pol II, entropy, and co-accessibility analyses. Their callers
+choose the input paths and output directories. Source `leiden_manhattan_plots.r`
+before `phased_coaccess_plots.r`; import the Python helper files from this directory.
+
+Both shell extractors take `<sample_name> <chr:start-end> <outname> <out_root>` and
+write `<out_root>/<outname>/<sample_name>/parsed/`. Run the relevant extractor first,
+then load and plot its region files. The tutorial can be rendered independently in
+the project R environment. Its PDFs are written to
+`/project/spott/cshan/fiber-seq/LCL_project/extract_m6a_tutorial/ALAS1/`:
+`m6a_heatmap.pdf`, `aggregate_m6a_profile.pdf`, and `footprint_tracks.pdf`.
 
 ## Input files
 
@@ -63,7 +67,7 @@ are sentinels and are dropped. A call's 1-based position is
 `<modality>` is `m6a`, `cpg` or `nuc`. Example:
 `/project/spott/cshan/fiber-seq/macrophage_project/FiberHMM/extract/ft_result_dir/LPS_0/extracted_results/m6a_by_chr/LPS_0.ft_extracted_m6a.chr1.bed.gz`
 
-**LCL** (the 31 samples in `code/snakemake/leiden_manhattan/config/samples_lcl.tsv`, e.g. `AL10_bc2178_19130`)
+**LCL** (the 31 samples in `/project/spott/1_Shared_projects/LCL_Fiber_seq/Data/LCL_sample_metatable_merged_samples_31samples.csv`, e.g. `AL10_bc2178_19130`)
 
 ```
 /project/spott/1_Shared_projects/LCL_Fiber_seq/FIRE/results/<sample>/extracted_results/<modality>_by_chr/<sample>.ft_extracted_<modality>.<chr>.bed.gz
@@ -139,6 +143,7 @@ Read IDs are `<sample_name>::<read name>`; `rids_df$original_RID` keeps the read
 | `modality` | `"m6a"` (default) or `"cpg"` |
 | `full_span` | `TRUE`: only reads whose alignment covers the whole window; entries are 1 (call) / 0 (no call). `FALSE` (default): every overlapping read; NA where the read does not reach |
 | `positions` | `NULL` (default): positions with at least one call; or a vector, e.g. every base of the window |
+| `allow_empty` | `FALSE` (default) stops with fewer than three reads or no calls. `TRUE` returns the matrix, metadata and per-sample QC even for empty or low-coverage regions, allowing callers to record explicit exclusion statuses. |
 | `matrix_dir`, `reuse` | optional cache folder (see outputs); the cache is reused only when its region, samples, paths and options are identical |
 
 Callers: the Leiden workflows (`leiden_manhattan_cluster_regions()`, `run_lcl_clustering()`,
@@ -257,18 +262,115 @@ the shared R file's digest so helper changes invalidate old fit checkpoints.
 | `plot_interval_track()` | Genomic intervals (cCREs, peaks, tested regions) as rectangles or segments | ggplot |
 | `plot_group_profile()` | Value along the genome per group (e.g. m6A fraction per cluster) as lines, areas, columns or ribbons | ggplot |
 | `plot_region_panels()` | Stacked read-level region figure (pileup, peaks, FIRE peaks, m6A reads, FIRE / nucleosome / TF footprint reads) from a `load_region_results()`-style list | list `panels, combined` (patchwork) |
-| `plot_read_heatmap()` | Read x position m6A heatmap split by cluster, in `genomic`, `features` or `fire` layout | ComplexHeatmap object (or drawn) |
+| `plot_m6a_read_figure()` | Shared read heatmap renderer in `genomic`, `features` or `fire` layout; optional cluster/aggregate profiles, haplotype/allele bars, interval and signal tracks, SNP/QTL marks, TSS/boundary lines, shading and gene/loop context panels | list `heatmap, draw, combined, height, context, file`; writes `file` |
+| `plot_snp_genotype_molecules()` | Genotype/allele-grouped molecules for either SNP coordinates (`chrom`, `pos`, `ref`, `alt`, `snp_id`, `gene`, `output_dir`) or an explicit `region` and `file`; optional read `keys`, cCRE bands and loop/domain/CTCF context. Draws with `plot_m6a_read_figure()` | list with region, genotype counts, assignments, figure and PDF path; writes PDF |
+| `anno_gene_models()` | Canonical transcripts in the window, aligned to the read columns | ComplexHeatmap AnnotationFunction |
+| `plot_local_loop_anchors()` | Local loop anchors, CTCF motif arrows and domain boundaries, aligned to the read columns | ComplexHeatmap AnnotationFunction |
+| `plot_loop_domain()` | Wider genomic context: loop arcs, anchor intervals, CTCF motif arrows and domain triangles; highlights the local window | list of ggplot panels `loops`, `domains`, as requested |
+| `heatmap_columns()` | Heatmap column of genomic positions (flipped on minus-strand promoters) | integer |
 | `M6A_COL`, `BACKBONE_COL`, `CONFIG_COLS` | m6A tile, fiber backbone and configuration colours of the co-accessibility figures | character |
 | `coaccess_region_result()` | Turns a cCRE pair's fibers into the `plot_region_panels()` input | list |
 | `configuration_proportion_inputs()` | Configuration proportions per bar | list `rows, totals` |
 | `plot_coaccess_pair()` | Read-level figure of one cCRE pair plus configuration bars, for either dataset (see below) | list `res, labels, counts, panels, bars, region, height` |
 | `plot_region_example()` | One-call region plot: `extract_region_results()` (when `script` is given), `load_region_results()`, optional `group` function, `plot_region_panels()` | list `res, plot, result_dirs` |
-| `MOLECULE_TRACK_COLORS` | Footprint classes and colours of the molecule panels (FIRE / linker, 130-160 bp nucleosome, TF footprint size classes) | named character vector |
+| `TF_FOOTPRINT_COLORS`, `MOLECULE_TRACK_COLORS`, `LCL_TRACK_COLORS` | Shared orange/brown TF palette and named compatibility presets; these do not restrict input classes | named colours |
 | `stack_rows()` | Plotting row of each molecule within its facet | the table with `y` |
-| `molecule_tracks()` | FIRE / linker segments, nucleosomes and FIRE-polished TF footprints of a `load_region_results()` result, one row per interval | data.frame `RID, start, end, class` |
+| `region_footprint_records()`, `molecule_tracks()` | Data adapters in `parsing_footprints_functions.r`: retain the loader's intervals and class labels, adding semantic track types | data.frame `RID, start, end, class, track_type` |
 | `bar_width()`, `bar_gap()`, `molecule_xlim()` | Colour-bar sizes and x range of the molecule panels | numeric |
-| `plot_molecules()` | One row per molecule, facetted by a read grouping, with optional per-molecule colour bars (used by `TF_enrichment.ipynb` and `plot_tf_cluster_profiles()`) | ggplot |
+| `plot_smf_reads()` | The shared footprint renderer: arbitrary classes, optional tracks/grouping/bars, genomic or relative coordinates | ggplot |
 | `plot_tf_cluster_profiles()` | Per-cluster accessibility + molecule figure and its side-by-side with the read heatmap, for `TF_enrichment.ipynb` examples (panels 3C / 3BC) | invisible NULL; saves PDFs |
+
+### Shared footprint renderer: `plot_smf_reads()`
+
+All single-molecule footprint drawing uses `plot_smf_reads()` in
+`plotting_functions.r`, including the footprint panel of `plot_region_panels()`.
+The former `plot_molecules()` implementation has been removed and its callers
+migrated. `leiden_manhattan_plots.r` sources the shared renderer.
+
+Supply either a clustering result with `assignments` and `region`, or a read
+data frame plus `region`. Interval records need `RID`, `start`, `end`, and
+`track` or `class`. Optional `track_type` values distinguish `FIRE`, `linker`,
+`nucleosome`, `TF`, and `m6A`; legacy descriptive labels are recognized when
+this column is absent. Records without a class are treated as one TF track.
+The renderer never bins footprints or filters by size, score, or FIRE containment.
+Those decisions remain in the loader. By default every supplied class is drawn;
+use `tracks` or `track_types` to select classes or semantic types explicitly.
+
+TF colors are light orange (`#fdae6b`), orange (`#f16913`), and brown (`#a63603`);
+more than three TF classes use interpolated shades. Nucleosomes are grey
+(`#4d4d4d`), FIRE orange, and linkers light grey. Class factor levels preserve
+the TF palette when some classes are absent; reuse a named `track_colors`
+vector across plots for arbitrary class/type combinations. `track_order`
+controls layer order; the default draws background segments before nucleosomes
+and TF footprints. No class name has to encode a size.
+
+- `coordinates = "genomic"` uses chromosome positions.
+- `"tss"`, `"snp"`, and `"center"` select the anchor explicitly. TSS coordinates
+  orient by gene strand, with upstream negative. `"auto"` preserves the entropy
+  report's SNP/TSS/center selection.
+- `"identity"` accepts positions already transformed by a caller, such as Pol II
+  TSS-relative intervals. It does not subtract an anchor a second time.
+- `interval_coordinates = "bed"` accepts 0-based, half-open BED intervals and
+  draws their 1-based base-centered edges. `"edges"` accepts prepared rectangle
+  edges without an additional conversion. Read spans and anchor positions are
+  1-based; use `analysis_start/analysis_end` for an unambiguous genomic window.
+- `group_col = NULL` disables facets; otherwise name any read metadata column.
+  `read_order` specifies the displayed molecule order. `bar_cols` and
+  `right_bar_cols` select optional metadata bars; `bar_cols = character()`
+  disables the default Leiden bars.
+
+```r
+# A region loader has already selected its TF calls and nucleosome intervals.
+records <- region_footprint_records(res)
+plot_smf_reads(res$rids_df, records, region = res$region,
+  coordinates = "genomic", group_col = "sample_name", bar_cols = character())
+
+# Preserve precomputed TSS-relative rectangle edges and a caller's read order.
+plot_smf_reads(rows, records, region = window, coordinates = "identity",
+  interval_coordinates = "edges", group_col = "cluster", read_order = rows$RID)
+```
+
+The scratch regression checks compare the old/new entropy footprint geometry
+on both strands and exercise real LCL and macrophage loaders. Run the portable
+renderer checks from the repository root with
+`Rscript code/parsing_functions/tests/test_footprint_renderer.R /path/to/scratch`.
+
+### `plot_m6a_read_figure()`
+
+This function constructs the heatmap directly; there is no separate read-heatmap
+renderer. It never reclusters reads. The default genomic layout orders them by
+cluster, read start and RID; `read_order` supplies an explicit RID permutation.
+Without cluster labels, reads form one unclustered group. Use `profiles = "none"`
+to omit profiles, and `heatmap_options = list(row_split = NULL, row_title = NULL)`
+to omit its group label, as in `extract_m6a_tutorial.rmd`.
+
+- `layout = "features"` displays `feat_mat`, retaining missing values and the
+  feature columns; `layout = "fire"` uses supplied `rows`, `window`, timepoint
+  colours, tested-region ticks and boundaries. Both default to no profiles.
+- `include_haplotype`, `split_alleles` and `sample_label_column` preserve phased
+  annotations, allele-first ordering and explicit sample labels.
+- Group profiles retain observed-site masks and per-read `profile_opportunities`.
+  `heatmap_options$top_annotation` explicitly overrides the generated tracks;
+  `top_before` / `top_after` append custom annotation blocks around them.
+- The result is a list. Use `figure$draw()` for decorated drawing, or
+  `figure$draw(combined_heatmaps, newpage = FALSE)` for a composite. Use
+  `figure$heatmap` when a caller needs a raw ComplexHeatmap object. `draw = TRUE`
+  draws immediately; `file` saves the figure.
+- `lines` and `shading` decorate read slices and the selected `line_tracks`.
+  That argument accepts `profiles`, `signals`, `intervals`, or explicit top-track
+  names. Track names must be unique when composing heatmaps.
+
+The tutorial uses black m6A calls and a black observed-site profile from
+`plot_m6a_read_figure()`. Its footprint view uses `plot_smf_reads()` with the shared
+FIRE/nucleosome/TF colours and the same read order, plus a black profile from
+`plot_group_profile()`. The standalone smoothed profile also uses
+`plot_group_profile()`. The tutorial's existing 40–60 bp TF input bin retains that
+label while using the corresponding orange TF colour.
+
+Run the display regression checks from the repository root with
+`Rscript code/parsing_functions/tests/test_m6a_read_figure.R`. The fixtures cover
+strand orientation, read ordering, phased annotations, observed-site denominators,
+custom tracks, unclustered reads, all three layouts and heatmap composition.
 
 ### `plot_coaccess_pair()`
 

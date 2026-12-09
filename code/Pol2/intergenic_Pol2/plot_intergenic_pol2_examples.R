@@ -56,11 +56,6 @@ plot_consensus_examples <- function() {
       format(r$analysis_end,big.mark=',',scientific=FALSE),nrow(m),nlevels(cl))
    # The genomic layout supplies cluster/sample annotations and colored cluster profiles.
    # Its row order matches plot_smf_reads(): cluster, read start, RID.
-   ht <- plot_read_heatmap(result,layout='genomic',sample_colors=sample_colors,
-      show_cluster_profiles=TRUE,cluster_colors=cluster_id_palette(levels(cl)),
-      heatmap_options=list(column_title=title,width=grid::unit(170,'mm'),height=grid::unit(145,'mm'),
-        row_title=sprintf('%s (n=%d)',levels(cl),as.integer(table(cl))),
-        raster_by_magick=FALSE))
    # Retain the pooled aggregate above the colored cluster-specific aggregate tracks.
    pos <- seq.int(r$analysis_start,r$analysis_end)
    profile <- rep(NA_real_,length(pos))
@@ -71,7 +66,6 @@ plot_consensus_examples <- function() {
    cre_top <- HeatmapAnnotation(CRE=anno_simple(cre_values,
       col=c(outside='white',setNames(CCRE_COLORS[[cre$class]],cre$class)),height=grid::unit(4,'mm')),
       annotation_label=paste(cre$ccre_id,cre$class),annotation_name_gp=grid::gpar(fontsize=8))
-   top <- c(pooled,ht@top_annotation,cre_top)
    profile_names <- c('pooled',paste0(levels(cl),' m6A'))
    # Highlight exact cCRE BED bounds on each genomic-position panel.
    cre_left <- max(0,(cre$start-r$start)/r$width)
@@ -88,11 +82,11 @@ plot_consensus_examples <- function() {
       col=list(cluster=cluster_id_palette(levels(cl)),sample=sample_colors),
       annotation_legend_param=list(cluster=list(nrow=1),
         sample=list(ncol=6,labels_gp=grid::gpar(fontsize=8),grid_width=grid::unit(3,'mm'))))
-   ht <- plot_read_heatmap(result,layout='genomic',sample_colors=sample_colors,
-      show_cluster_profiles=FALSE,
-      heatmap_options=list(column_title=title,top_annotation=top,left_annotation=annotation,
+   ht <- plot_m6a_read_figure(result,layout = 'genomic',sample_colors = sample_colors,
+      profiles = "groups", top_before = pooled, top_after = cre_top,
+      heatmap_options = list(column_title=title,left_annotation=annotation,
         width=grid::unit(170,'mm'),height=grid::unit(145,'mm'),
-        row_title=sprintf('%s (n=%d)',levels(cl),as.integer(table(cl))),raster_by_magick=FALSE))
+        row_title=sprintf('%s (n=%d)',levels(cl),as.integer(table(cl))),raster_by_magick=FALSE))$heatmap
    # e.g. promoter_Pol2_chr8:94,719,702 or intergenic_FIRE-D10_fp-D8_chr1:161,738,901
    # (group, or FIRE / footprint deciles for accessible peaks, + window centre)
    prefix <- if (x$group=='intergenic accessible') sprintf('intergenic_FIRE-D%d_fp-D%d',x$fire_decile,x$fp_decile) else

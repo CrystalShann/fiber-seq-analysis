@@ -687,20 +687,11 @@ example_regions <- dplyr::bind_rows(lapply(example_saved, `[[`, "region"))
 stopifnot(identical(as.integer(example_regions$rank), example_ranks))
 
 
-example_plotters <- local({
-  e <- new.env(parent = environment(plot_smf_reads))
-  e$LCL_FOOTPRINT_TRACKS <- c("ft_nuc_gt100bp", LCL_FOOTPRINT_TRACKS[-1L])
-  e$LCL_TRACK_COLORS <- setNames(unname(LCL_TRACK_COLORS),
-    c("m6A", e$LCL_FOOTPRINT_TRACKS))
-  e$LCL_TRACK_LABELS <- setNames(c("m6A", "Nucleosome footprint >100 bp",
-    unname(LCL_TRACK_LABELS[-c(1L, 2L)])), names(e$LCL_TRACK_COLORS))
-  for (name in c("feature_colors", "plot_smf_reads")) {
-    fn <- get(name, mode = "function")
-    environment(fn) <- e
-    assign(name, fn, envir = e)
-  }
-  e
-})
+example_footprint_tracks <- c("ft_nuc_gt100bp", LCL_FOOTPRINT_TRACKS[-1L])
+example_track_colors <- setNames(unname(LCL_TRACK_COLORS), c("m6A", example_footprint_tracks))
+example_track_labels <- setNames(c("m6A", "Nucleosome footprint >100 bp",
+  unname(LCL_TRACK_LABELS[-c(1L, 2L)])), names(example_track_colors))
+
 
 example_subset <- function(result, ids) {
   result$assignments <- result$assignments[match(ids, result$assignments$RID), , drop = FALSE]
@@ -724,8 +715,8 @@ example_heatmap <- function(result, title, height) {
   region$annotation <- title
   colors <- example_sample_colors[names(example_sample_colors) %in%
     sub("_.*$", "", result$assignments$sample_name)]
-  heatmap <- plot_read_heatmap(result, region, colors,
-    include_haplotype = FALSE, variants = NULL, show_cluster_profiles = FALSE)
+  heatmap <- plot_m6a_read_figure(result, region = region, sample_colors = colors,
+    include_haplotype = FALSE, variants = NULL, profiles = "none")$heatmap
   grid::grid.grabExpr(ComplexHeatmap::draw(heatmap, newpage = FALSE,
     heatmap_legend_side = "right", annotation_legend_side = "right"),
     width = 14, height = height)
@@ -837,7 +828,7 @@ local({
     profile_panels <- lapply(profile_specs, function(spec) {
       stopifnot(length(unique(spec$data$track)) == 1L)
       d <- signal_profile_inputs(spec$data, result$region,
-        unique(as.character(spec$data$cluster)), example_plotters$LCL_TRACK_COLORS)
+        unique(as.character(spec$data$cluster)), example_track_colors)
       anchor <- plot_anchor(result$region)
       colors <- c("All reads" = "#333333", cluster_id_palette(levels(result$assignments$cluster)))
       counts <- unique(d[, c("cluster", "n_reads")])
@@ -866,8 +857,9 @@ local({
       B = example_heatmap(result, paste0("B  Raw m6A reads ordered by Leiden cluster\n", subtitle),
         heatmap_height),
       C = profile_panels$C,
-      D = example_plotters$plot_smf_reads(result, input$footprints, example_sample_colors,
-        include_haplotype = FALSE) + ggplot2::labs(
+      D = plot_smf_reads(result, input$footprints, example_sample_colors,
+        tracks = example_footprint_tracks, track_colors = example_track_colors,
+        track_labels = example_track_labels, include_haplotype = FALSE) + ggplot2::labs(
           title = "D  Same molecules: nucleosome and TF footprints", subtitle = subtitle),
       E = profile_panels$E)
     filenames <- c("A_aggregate_accessibility", "B_raw_m6a_by_Leiden_cluster",
@@ -926,9 +918,9 @@ local({
       labels[match(as.character(result$assignments$allele_display), alleles)], levels = labels)
     footprints <- input$footprints[input$footprints$RID %in% result$assignments$RID, , drop = FALSE]
     accessibility <- example_m6a_profile(allele_result)
-    occupancy <- footprint_profiles(footprints, example_plotters$LCL_FOOTPRINT_TRACKS,
+    occupancy <- footprint_profiles(footprints, example_footprint_tracks,
       allele_result$assignments, region)
-    occupancy$track <- factor(occupancy$track, levels = example_plotters$LCL_FOOTPRINT_TRACKS)
+    occupancy$track <- factor(occupancy$track, levels = example_footprint_tracks)
     overlay <- function(profiles, heading, y_label) {
       anchor <- plot_anchor(region)
       profiles$relative_pos <- profiles$pos - anchor$anchor
@@ -957,7 +949,7 @@ local({
       D = overlay(occupancy, "D  Haplotype-specific nucleosome and TF occupancy",
         "Fraction of allele-group reads occupied") +
         ggplot2::facet_wrap(~track, ncol = 1,
-          labeller = ggplot2::as_labeller(example_plotters$LCL_TRACK_LABELS)))
+          labeller = ggplot2::as_labeller(example_track_labels)))
     filenames <- c("A_haplotype_accessibility", "B_Hap1_m6a_fibers", "C_Hap2_m6a_fibers",
       "D_haplotype_nucleosome_TF_occupancy")
     heights <- c(4, 7, 7, 8)
@@ -1118,7 +1110,7 @@ local({
         overview, width = 20, height = 7, bg = "white")
       tss_caption <- paste0("Dashed line: canonical TSS ", region$chr, ":", region$tss, " (0 bp)")
       ggplot2::ggsave(file.path(plot_dir, "fig1_read_footprints.pdf"),
-        plot_smf_reads(result, signals$records, sample_colors, include_haplotype = FALSE) +
+        plot_smf_reads(result, signals$records, sample_colors, tracks = LCL_FOOTPRINT_TRACKS, include_haplotype = FALSE) +
           ggplot2::labs(caption = tss_caption),
         width = 12, height = max(7, 0.03 * nrow(result$assignments) + 3.5 + 0.3 * result$n_clusters),
         limitsize = FALSE)
@@ -1163,8 +1155,8 @@ local({
           ggplot2::labs(subtitle = "m6A calls and footprint occupancy; all full-span reads",
             caption = tss_caption),
         width = 10, height = 1.4 * result$n_clusters + 2.5, limitsize = FALSE)
-      heatmap <- plot_read_heatmap(result, region, sample_colors,
-        include_haplotype = FALSE, variants = NULL, show_cluster_profiles = TRUE)
+      heatmap <- plot_m6a_read_figure(result, region = region, sample_colors = sample_colors,
+        include_haplotype = FALSE, variants = NULL, profiles = "groups")$heatmap
       grDevices::pdf(file.path(plot_dir, "heatmap_m6a_footprints.pdf"),
         width = 14, height = 11 + 0.55 * result$n_clusters)
       tryCatch({

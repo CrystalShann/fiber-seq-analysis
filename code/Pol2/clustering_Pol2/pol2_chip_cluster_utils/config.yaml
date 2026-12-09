@@ -23,7 +23,7 @@ pi_table: /project/spott/cshan/fiber-seq/LCL_project/Pol2/pause_index.tsv
 # Locus figures (plots/loci/<gene>_TSS_molecules.pdf): all molecules at each gene's TSS.
 locus_genes: [GSDME, STING1, CASP4]
 gene_models: /project/spott/cshan/annotations/gencode.v46.annotation.gtf.gz
-eqtl_pairs: /project/spott/cshan/annotations/LCL_public_data/GTEx_Analysis_v8_eQTL/Cells_EBV-transformed_lymphocytes.v8.signif_variant_gene_pairs.txt.gz
+eqtl_pairs: /project/spott/cshan/annotations/LCL_public_data/QTL/GTEx_Analysis_v8_eQTL/Cells_EBV-transformed_lymphocytes.v8.signif_variant_gene_pairs.txt.gz
 
 pb_cpg_tools: /project/spott/cshan/envs/pb-CpG-tools/bin/aligned_bam_to_cpg_scores
 python: /project/spott/cshan/envs/Jupyter-notebook/bin/python3

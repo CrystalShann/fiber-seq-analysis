@@ -20,6 +20,8 @@
 # CONSENSUS_FLANK=<bp> clusters TSS +/- <bp> instead of the saved window, with every read
 # spanning that window, into plots|tables/tss_<2*bp>bp_consensus_k<K>_n<R> (whole kb as
 # tss_<n>kb_..., e.g. CONSENSUS_FLANK=500 -> tss_1kb_consensus_k<K>_n<R>).
+# CONSENSUS_PLOTS=false saves assignments and the summary without rendering every
+# gene's heatmap/footprints; the entropy notebook draws its selected examples itself.
 #
 # Submit with code/clustering_methods/Leiden_Manhattan/parameters_test/consensus_cluster_genes.sh
 
@@ -43,6 +45,7 @@ TABLE_DIR <- file.path(PARAM_DIR, "tables", if (original) "consensus_cluster" el
 CONSENSUS_PARTITIONS <- 100L
 CONSENSUS_TAU <- 0.5
 WORKERS <- as.integer(Sys.getenv("PARAM_WORKERS", "1"))
+PLOT_ALL_GENES <- tolower(Sys.getenv("CONSENSUS_PLOTS", "true")) != "false"
 data.table::setDTthreads(1L)
 
 #########
@@ -82,9 +85,11 @@ consensus_gene <- function(group, gene, samples) {
                                          gene, CONSENSUS_PARTITIONS, CONSENSUS_TAU, K_NEIGHBORS, RESOLUTION)]
   path <- function(suffix) file.path(PLOT_DIR, group, gene,
                                      paste0(gene, "_", suffix, ".pdf"))
-  plot_example_m6a(label, dat, rows, path("consensus_clustered_m6a"), clustered = TRUE)
-  plot_example_footprints(label, dat, example_footprints(g, dat, signal_tracks = FALSE), rows,
-                          path("consensus_clustered_footprints"), clustered = TRUE)
+  if (PLOT_ALL_GENES) {
+    plot_example_m6a(label, dat, rows, path("consensus_clustered_m6a"), clustered = TRUE)
+    plot_example_footprints(label, dat, example_footprints(g, dat, signal_tracks = FALSE), rows,
+                            path("consensus_clustered_footprints"), clustered = TRUE)
+  }
 
   sizes <- as.integer(table(a$cluster))
   p <- res$params

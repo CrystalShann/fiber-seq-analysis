@@ -28,7 +28,7 @@ Reads from all 31 LCL samples are pooled. Only reads spanning the whole window a
 
 ```{r functions}
 suppressPackageStartupMessages({
-  library(dplyr); library(GenomicRanges); library(Rsamtools); library(Matrix)
+  library(dplyr); library(GenomicRanges); library(Rsamtools); library(Matrix); library(ggplot2)
 })
 code_dir <- "/project/spott/cshan/fiber-seq/code/parsing_functions"
 source(file.path(code_dir, "parsing_footprints_functions.r"))
@@ -117,7 +117,9 @@ m6a_calls <- data.frame(RID = rownames(dat$met_mat)[calls$i],
 # 3. m6A heatmap (no clustering)
 
 Rows are reads in `read_order`, columns are bases; black = m6A call. The dashed
-line marks the TSS.
+line marks the TSS. The black profile above it is the unsmoothed m6A fraction
+at observed sites across all reads. `plot_m6a_read_figure()` in `plotting_functions.r` builds
+and draws this heatmap; no separate heatmap renderer is defined in the tutorial.
 
 ```{r heatmap, fig.width=10, fig.height=10}
 m6a_mat <- as.matrix(dat$met_mat[read_order, , drop = FALSE])
@@ -130,38 +132,28 @@ sample_label <- factor(sub("_.*$", "", rids$sample_name),
 sample_colors <- setNames(grDevices::hcl.colors(nlevels(sample_label), "Dynamic"),
   levels(sample_label))
 
-heatmap <- ComplexHeatmap::Heatmap(m6a_mat, name = "m6A",
-  col = c("0" = "white", "1" = "black"),
-  heatmap_legend_param = list(at = c(0, 1), labels = c("no m6A call", "m6A")),
-  cluster_rows = FALSE, cluster_columns = FALSE,
-  show_row_names = FALSE, show_column_names = FALSE,
-  use_raster = TRUE, raster_quality = 2,
-  left_annotation = ComplexHeatmap::rowAnnotation(sample = sample_label,
-    col = list(sample = sample_colors),
-    annotation_legend_param = list(sample = list(ncol = 2))),
-  bottom_annotation = ComplexHeatmap::HeatmapAnnotation(
-    coordinate = ComplexHeatmap::anno_mark(at = ticks,
-      labels = format(positions[ticks], big.mark = ","), which = "column",
-      side = "bottom", labels_gp = grid::gpar(fontsize = 8)),
-    TSS = ComplexHeatmap::anno_mark(at = tss_col, labels = "TSS", which = "column",
-      side = "bottom", labels_gp = grid::gpar(fontsize = 8, col = "#D55E00")),
-    annotation_name_gp = grid::gpar(fontsize = 8)),
-  column_title = sprintf("%s promoter, %s:%d-%d\n%d full-span reads from %d LCL samples, ordered by sample then read start",
+# No cluster labels are supplied: the shared renderer treats these as one
+# unclustered group. read_order preserves sample-sheet order, then read start.
+figure <- plot_m6a_read_figure(
+  list(assignments = rids, site_met_mat = dat$met_mat, region = region), sample_colors,
+  file = file.path(out_dir, "m6a_heatmap.pdf"), width = 10, height = 10,
+  profiles = "groups", group_colors = c(`All reads` = "black"), read_order = read_order,
+  left_bars = list(df = data.frame(sample = sample_label), colors = list(sample = sample_colors),
+    legend = list(sample = list(ncol = 2))),
+  lines = data.frame(pos = region$tss, col = "#D55E00", lty = "dashed", lwd = 1.2),
+  heatmap_options = list(row_split = NULL, row_title = NULL,
+    bottom_annotation = ComplexHeatmap::HeatmapAnnotation(
+      coordinate = ComplexHeatmap::anno_mark(at = ticks,
+        labels = format(positions[ticks], big.mark = ","), which = "column",
+        side = "bottom", labels_gp = grid::gpar(fontsize = 8)),
+      TSS = ComplexHeatmap::anno_mark(at = tss_col, labels = "TSS", which = "column",
+        side = "bottom", labels_gp = grid::gpar(fontsize = 8, col = "#D55E00")),
+      annotation_name_gp = grid::gpar(fontsize = 8))),
+  title = sprintf("%s promoter, %s:%d-%d\n%d full-span reads from %d LCL samples, ordered by sample then read start",
     gene, region$chr, region$analysis_start, region$analysis_end,
-    nrow(m6a_mat), length(unique(rids$sample_name))),
-  column_title_gp = grid::gpar(fontsize = 11))
+    nrow(m6a_mat), length(unique(rids$sample_name))))
+figure$draw()
 
-# the TSS line is drawn on the heatmap body after the heatmap itself
-draw_heatmap <- function(x) {
-  ComplexHeatmap::draw(x, merge_legend = TRUE)
-  ComplexHeatmap::decorate_heatmap_body("m6A", {
-    grid::grid.lines(x = rep((tss_col - 0.5) / ncol(m6a_mat), 2), y = c(0, 1),
-      gp = grid::gpar(col = "#D55E00", lty = "dashed", lwd = 1.2))
-  })
-}
-save_figure(heatmap, file.path(out_dir, "m6a_heatmap.pdf"), width = 10, height = 10,
-  draw = draw_heatmap)
-draw_heatmap(heatmap)
 ```
 
 # 4. Aggregated accessibility profile
@@ -232,38 +224,65 @@ c(FIRE_elements = nrow(fire), nucleosomes = nrow(nucs), TF_footprints = nrow(tfs
 table(tfs$class)
 ```
 
-`plot_region_panels()` stacks the aggregated profile, the m6A reads and the
-footprint reads. It draws whatever is in `res$fps_infire`. Here that is every TF
-footprint, not only the ones inside a FIRE element. ggplot puts the first read
-level at the bottom, so the levels are reversed to keep the heatmap's top-to-bottom
-order.
+The footprint panel uses `plot_smf_reads()`, the same interval renderer and
+palette as the entropy and Pol II examples. Nucleosomes are grey; TF
+footprints are light orange, orange and brown; FIRE elements are orange. The tutorial's
+40–60 bp TF bin retains its actual label and uses the standard middle-bin colour.
+The rows remain in exactly the heatmap's sample/read order. m6A calls are shown
+only in the black heatmap above, not repeated as blue molecule tracks.
 
 ```{r footprint-tracks, fig.width=10, fig.height=14}
-rid_levels <- rev(read_order)
-as_read_factor <- function(d) { d$RID <- factor(d$RID, levels = rid_levels); d }
-res <- list(
-  region     = list(chr = region$chr, start = region$analysis_start, end = region$analysis_end),
-  reads      = as_read_factor(m6a_calls),
-  rids_df    = as_read_factor(data.frame(RID = rids$RID, start = rids$start, end = rids$end)),
-  fire       = as_read_factor(fire),
-  nucs       = as_read_factor(nucs),
-  fps_infire = as_read_factor(tfs),
-  pileup     = pileup,
-  size_levels = FP_SIZE_BINS,
-  nuc_label  = nuc_label,
-  group_col  = NULL)
+footprint_rows <- rids
+footprint_rows$group <- factor(rep("All reads", nrow(rids)))
+footprint_rows$sample <- sample_label
+footprint_rows <- stack_rows(footprint_rows, "group")
+stopifnot(identical(as.character(footprint_rows$RID), read_order))
 
-panels <- plot_region_panels(res,
-  plot_name = paste(gene, "promoter"),
-  subtitle = sprintf("%s:%d-%d; %d full-span reads, ordered by sample then read start; dashed = TSS",
-    region$chr, region$analysis_start, region$analysis_end, nrow(rids)),
-  heights = c(pileup = 2, reads = 6, fire_fiberHMM = 6),
-  read_options = list(arrows = FALSE),
-  y_labels = c(pileup = "m6A fraction", reads = "m6A calls",
-               fire_fiberHMM = "FIRE / nucleosomes / TF footprints"),
-  x_label = paste(region$chr, "(1-based)"))
-footprint_plot <- panels$combined &
-  ggplot2::geom_vline(xintercept = region$tss, linetype = "dashed", colour = "#D55E00", linewidth = 0.4)
+# Rectangle edges around the first/last included 1-based positions of each BED interval.
+footprint_tracks <- dplyr::bind_rows(
+  transform(fire, class = "FIRE element"),
+  transform(nucs, class = "nucleosome 130-160 bp"),
+  transform(tfs, class = paste0("TF footprint ", sub("size", "", as.character(class)), " bp")))
+footprint_tracks$start <- footprint_tracks$start + 0.5
+footprint_tracks$end <- footprint_tracks$end + 0.5
+track_colors <- c(MOLECULE_TRACK_COLORS[c("FIRE element", "nucleosome 130-160 bp", "TF footprint 10-30 bp")],
+  `TF footprint 40-60 bp` = unname(MOLECULE_TRACK_COLORS["TF footprint 30-60 bp"]),
+  MOLECULE_TRACK_COLORS["TF footprint 60-80 bp"])
+stopifnot(all(footprint_tracks$class %in% names(track_colors)))
+window <- data.frame(chrom = region$chr, start = region$tss, end = region$tss,
+  window_start = region$analysis_start - 0.5, window_end = region$analysis_end + 0.5)
+limits <- molecule_xlim(window, 1L)
+
+footprint_profile <- plot_group_profile(pileup, x_col = "pos", y_col = "frac", style = "column",
+  layers = list(list(geom = "col", fill = "black", colour = NA, width = 1)),
+  labels = list(x = NULL, y = "m6A fraction"), theme = theme_fiberseq(base_size = 9)) +
+  geom_vline(xintercept = region$tss, linetype = "dashed", colour = "#D55E00") +
+  scale_y_continuous(limits = c(0, 1), breaks = c(0, 0.5, 1)) +
+  coord_cartesian(xlim = limits, expand = FALSE) +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())
+molecules <- plot_smf_reads(footprint_rows, footprint_tracks, region = window, coordinates = "identity", interval_coordinates = "edges",
+  group_col = "group", group_labels = c(`All reads` = sprintf("All reads\n(n=%d)", nrow(rids))),
+  bar_cols = "sample", bar_palette = sample_colors, legend_extra = names(sample_colors),
+  track_colors = track_colors, theme_overrides = list(legend.position = "bottom")) +
+  guides(fill = guide_legend(ncol = 9, byrow = TRUE)) + labs(x = paste(region$chr, "(1-based)"))
+footprint_plot <- patchwork::wrap_plots(footprint_profile, molecules, ncol = 1, heights = c(1, 11)) +
+  patchwork::plot_annotation(title = paste(gene, "promoter: FIRE, nucleosomes and TF footprints"),
+    subtitle = sprintf("%d full-span reads, ordered by sample then read start; dashed = TSS", nrow(rids)),
+    theme = theme_fiberseq(base_size = 11))
 save_figure(footprint_plot, file.path(out_dir, "footprint_tracks.pdf"), width = 10, height = 14)
 footprint_plot
 ```
+
+# Where the figure formats come from
+
+| Panel | Shared plotting function | Display |
+|---|---|---|
+| m6A heatmap | `plot_m6a_read_figure()` | Binary calls, one base per column; sample/read order is supplied explicitly |
+| Aggregate accessibility | `plot_group_profile()` | Per-position call fraction and the existing sliding-window mean from `pileup_reads()` |
+| FIRE, nucleosome and TF footprints | `plot_smf_reads()` | The shared molecule-track layout and colours, with a sample bar |
+
+These plotting functions are defined in `plotting_functions.r`. The heatmap and
+footprint panel use the same renderers as the locus and entropy reports. The
+standalone smoothed profile remains a separate accessibility view. Data extraction
+is defined in `parsing_footprints_functions.r`; the reads and footprint calls are
+unchanged by the display conversion.

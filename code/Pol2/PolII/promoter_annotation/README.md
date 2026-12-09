@@ -1,5 +1,18 @@
 # promoter_annotation
 
+## Scripts and order
+
+- `04a_puffin_motif_scores.py`: predicts promoter initiation and motif contributions with Puffin and assigns a dominant motif label.
+- `expression_variability.R`: matches curated genes to published expression-variability annotations and compares variability with promoter features.
+- `puffin_motif_smf_features.R`: combines Puffin labels with saved m6A, nucleosome, footprint, and expression features and draws motif-class comparisons.
+- `prepare_comparison_cpg.R`: prepares promoter CpG summaries using batched BAM queries and restartable intermediate files.
+- `extract_promoter_bams_by_window.py`: extracts the requested molecules into promoter BAMs while retaining modification tags; called by the CpG wrapper.
+- `prepare_cpg_chromosome_inputs.py`: creates chromosome-specific FASTA/BAM inputs for CpG scoring; called by the CpG wrapper.
+
+Start after the parent folder's read-feature extraction. Run Puffin and `expression_variability.R` before `puffin_motif_smf_features.R`; that script also uses the recurring-cluster summary tables. Use `bash code/Pol2/PolII/run_gene_examples.sh <R-script-path>` from the project root for the R calculations. The CpG wrapper is a separate preparation branch.
+
+Input read features are under `/project/spott/cshan/fiber-seq/LCL_project/Pol2/PolII/read_features/`; reference sequence is `/project/spott/cshan/annotations/hg38.fa`; published variability is `/project/spott/cshan/annotations/LCL_public_data/Einarsson_2022_eLife_80943/supplementary_file_2.tsv`. Main outputs are `/project/spott/cshan/fiber-seq/LCL_project/Pol2/PolII/promoter_annotation/{tables,plots}/`. The CpG wrapper writes `read_features/tables/promoter_cpg.tsv` and keeps checkpoints under `/scratch/midway3/cshan/tmp/promoter_cpg_compare_<hash>/`.
+
 ## 04a_puffin_motif_scores.py
 
 For each curated Pol II example gene, this script runs Puffin (Dudnyk et al., *Science* 2024,
@@ -95,4 +108,3 @@ down.
 | `group` | gene group from `gene_features.tsv` (`housekeeping`, `cell_type_specific`, `not_expressed`) |
 | `position` | bp relative to the TSS, −500..+499, in the gene's orientation (negative = upstream) |
 | `total`, `motif`, `initiator`, `trinucleotide` | Puffin's per-base summed effects (not weighted), on the same log scale |
-

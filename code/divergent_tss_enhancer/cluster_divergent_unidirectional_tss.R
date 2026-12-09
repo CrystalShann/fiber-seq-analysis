@@ -279,13 +279,13 @@ tss_plots <- function(result, ann, composition, output) {
   # Leiden per-bp m6A heatmap, both classes pooled; rows follow the
   # heatmap's own order (cluster, read start, RID), annotated by cluster only.
   shown <- a[order(a$cluster,a$start,a$RID),,drop=FALSE]
-  heatmap <- plot_read_heatmap(list(assignments=a,site_met_mat=result$site_met_mat),
-    region=data.frame(chr='pooled',analysis_start=-500L,analysis_end=499L,width=1000L),
-    sample_colors=sample_palette(a$sample_name),show_cluster_profiles=TRUE,cluster_colors=colors,
-    heatmap_options=list(
+  heatmap <- plot_m6a_read_figure(list(assignments=a,site_met_mat=result$site_met_mat),
+    region = data.frame(chr='pooled',analysis_start=-500L,analysis_end=499L,width=1000L),
+    sample_colors = sample_palette(a$sample_name),profiles = "groups",group_colors = colors,
+    heatmap_options = list(
       left_annotation=ComplexHeatmap::rowAnnotation(cluster=shown$cluster,col=list(cluster=colors)),
       column_title=paste0('Divergent + unidirectional TSS windows pooled (',nrow(a),' sampled reads)\n',
-        'Top: m6A at observed sites per cluster; filled, no smoothing\n',x_label)))
+        'Top: m6A at observed sites per cluster; filled, no smoothing\n',x_label)))$heatmap
   stopifnot(identical(rownames(heatmap@matrix),shown$RID))
   save_figure(heatmap,file.path(output,'sampled_read_heatmaps.pdf'),width=14,
     height=11+0.55*nlevels(a$cluster),draw=function(x) ComplexHeatmap::draw(x,newpage=FALSE))

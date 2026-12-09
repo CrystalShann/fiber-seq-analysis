@@ -1,0 +1,634 @@
+# Plotting functions for the LCL REF/ALT allele skew report (haplotype_selective_chromatin_accessibility_LCL.Rmd)
+#
+# Taken from the code of Vollger et al., Cell 2026 (Somatic epimutations cap genetic determinism
+# in the human diploid chromatin epigenome):
+#   fire-figures  https://github.com/mrvollger/fire-figures @ 01e9345dd15ef9e203b8f7e816b441e3627995f8
+#     Rscripts/utils.R          FONT_SIZE, my_grid, reverselog_trans, scientific_10
+#     Rscripts/hap-diffs.Rmd    REF/ALT hex plot adapted from the haplotype plot and volcano (wrapped in functions below)
+#   FIRE  workflow/scripts/hap-diffs.R  (same two plots; the test the per-peak table comes from)
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(data.table)
+  library(scales)
+  library(cowplot)
+  library(ggpubr)
+  library(ggrepel)
+  library(glue)
+})
+# Shared plotting and molecule helpers (plot_m6a_read_figure(), plot_snp_genotype_molecules(),
+# allele_specific_sample_manifest(), pair_genotype_calls(), ...): defined once, there.
+source("/project/spott/cshan/fiber-seq/code/parsing_functions/plotting_functions.r")
+
+FONT_SIZE=6
+#################################################
+# set the shared plot theme
+#################################################
+# Return a minimal grid theme using the report font size.
+my_grid = function(...){
+    theme_minimal_grid(font_size=FONT_SIZE, ...)
+}
+
+#################################################
+# transform p-values for volcano plots
+#################################################
+# Map p-values to minus log(base) and provide the inverse and axis breaks.
+reverselog_trans <- function(base = exp(1)) {
+    trans <- function(x) -log(x, base)
+    inv <- function(x) base^(-x)
+    trans_new(paste0("reverselog-", format(base)), trans, inv,
+              log_breaks(base = base),
+              domain = c(1e-100, Inf))
+}
+
+#################################################
+# format scientific axis labels
+#################################################
+# Convert numeric tick values to plotmath powers of ten, including a special label for one.
+scientific_10 <- function(x) {
+    is_one = as.numeric(x) == 1
+    text = gsub("e", " %*% 10^", scales::scientific_format()(x))
+    #print(text)
+    text = str_remove(text, "^1 %\\*% ") # remove leading one
+    #print(text)
+    text[is_one] = "10^0"
+    rtn = parse(text=text)
+    rtn
+}
+
+# REF-vs-ALT accessibility, one hexbin panel per sample
+#################################################
+# compare accessibility between REF and ALT
+#################################################
+# Plot hexagonal read-fraction densities with correlation and the identity line.
+# Optionally split the plot into one panel per sample.
+plot_ref_vs_alt = function(tdf, x, y, x_label, y_label, facet = "sample_name"){
+    p = tdf %>%
+        ggplot(aes(x=.data[[x]], y=.data[[y]])) +
+        stat_cor(size=2) +
+        geom_hex(bins=75) +
+        geom_abline(aes(intercept=0, slope=1), linetype="dashed")+
+        scale_fill_distiller("", palette = "Spectral", trans="log10") +
+        scale_x_continuous(x_label, labels=percent) +  # edit: was "Paternal accessibility"
+        scale_y_continuous(y_label, labels=percent) +  # edit: was "Maternal accessibility"
+        #annotation_logticks(sides="lb") +
+        my_grid()
+    if (!is.null(facet)) p = p + facet_wrap(vars(.data[[facet]]))  # edit: was ~autosome
+    p
+}
+
+# volcano of the accessibility difference against the Fisher p-value; dashed lines at p = 0.05
+# (blue) and at the largest p-value with an adjusted p <= 0.05 (red)
+#################################################
+# plot accessibility differences against Fisher p-values
+#################################################
+# Show density, nominal significance, and the largest raw p-value passing BH in each panel.
+# Accept either per-sample adjusted p-values or the pooled FDR column.
+plot_allele_volcano = function(tdf, x_label, p_adjust = "p_adjust", facet = "sample_name", p_threshold = 0.05){
+    tdf = as.data.table(tdf)[!is.na(p_value)]
+    tdf$p_adjust = tdf[[p_adjust]]
+    tdf$facet = if (is.null(facet)) "all" else tdf[[facet]]
+    # edit: one cor_p_threshold per facet instead of one per table
+    thresholds = tdf[, .(cor_p_threshold = if (any(p_adjust <= p_threshold)) max(p_value[p_adjust <= p_threshold]) else NA_real_), by = facet]
+    y_lim = ceiling(max(max(-log10(tdf$p_value)), max(-log10(tdf$p_adjust))))
+    y_by = 1
+    if(y_lim > 10){
+        y_by = 2
+    }
+    # counts: nominal-only at the blue line, adjusted-significant at the red line
+    labels = tdf[p_value < 0.05, .(count = .N), by = .(facet, adjusted = p_adjust <= p_threshold)] %>%
+        merge(thresholds, by = "facet") %>%
+        mutate(y = ifelse(adjusted, cor_p_threshold, p_threshold)) %>%
+        filter(!is.na(y))
+    n=comma(nrow(tdf))
+    p = tdf %>%
+        ggplot(aes(x=diff, y=p_value)) +
+        geom_hex(bins=100) + scale_fill_distiller("", palette = "Spectral", trans="log10") +
+        geom_hline(aes(yintercept=(p_threshold)), linetype="dashed", color="darkblue")+
+        geom_hline(data = thresholds %>% filter(!is.na(cor_p_threshold)),
+                   aes(yintercept=(cor_p_threshold)), linetype="dashed", color="darkred")+
+        scale_x_continuous(x_label, labels=percent) +  # edit: was "Difference between paternal and maternal accessibility"
+        scale_y_continuous(
+            glue("p-value   (n = {n})"),
+            #labels=comma,
+            breaks=10**(-seq(0, y_lim, y_by)),
+            minor_breaks=10**(-seq(0, y_lim, 0.1)),
+            trans=reverselog_trans(10),
+            labels=scientific_10,
+        ) +
+        geom_text_repel(
+            data = labels,
+            aes(
+                label = paste0("n = ", comma(count)),
+                x=0.750,
+                y=y,
+            ),
+            direction="y",
+            force=2,
+            nudge_y=0.01,
+            size=2.5,
+        )+
+        my_grid()
+    if (!is.null(facet)) p = p + facet_wrap(~facet)  # edit: was ~autosome
+    p
+}
+
+# PDF only (fire-figures my_ggsave also writes tmp.<ext> into the working directory)
+#################################################
+# save a ggplot as PDF
+#################################################
+# Write the requested plot with a transparent background and report the output path.
+save_pdf = function(p, file, ...){
+    ggsave(file, p, bg='transparent', ...)
+    message(file)
+}
+
+
+
+#################################################
+# draw aligned molecule and footprint tracks
+#################################################
+# Use the same molecule order for m6A and footprints, with SNP allele and sample labels.
+# Add cCRE bands and the focal SNP, returning the component panels and their combined height.
+plot_phased_pair_tracks = function(result, records, pair, group_colors = NULL,
+    sample_colors = NULL, cre_colors = NULL, highlight_color = "#FFFF00",
+    highlight_alpha = .22, title = NULL, min_read_height = 3.5, row_height = .035,
+    group_column = "allele_group") {
+  a = result$assignments
+  region = result$region
+  stopifnot(group_column %in% names(a), length(pair$cre1_start) == 1L,
+    length(pair$cre2_start) == 1L, length(region$focal_pos) == 1L,
+    region$focal_pos >= region$analysis_start, region$focal_pos <= region$analysis_end)
+  groups = a[[group_column]]
+  a$cluster = if (is.factor(groups)) droplevels(groups) else factor(groups, levels = unique(groups))
+  result$assignments = a # Local renderer field only; no clustering is performed.
+  stopifnot(nrow(a) > 0L, !anyDuplicated(a$RID), is.factor(a$cluster), !anyNA(a$cluster),
+    all(a$start <= region$analysis_start), all(a$end >= region$analysis_end),
+    length(highlight_alpha) == 1L, is.finite(highlight_alpha), highlight_alpha >= 0,
+    highlight_alpha <= 1, min_read_height > 0, row_height > 0)
+  anchor = plot_anchor(region)
+  if (is.null(sample_colors)) sample_colors = sample_palette(a$sample_name)
+  if (is.null(group_colors)) group_colors = pair_allele_colors(region)
+  stopifnot(all(levels(a$cluster) %in% names(group_colors)),
+    all(sub("_.*$", "", a$sample_name) %in% names(sample_colors)))
+  allele_colors = group_colors[levels(a$cluster)]
+  bounds = c(anchor$left - .085 * (anchor$right - anchor$left), anchor$right + .5)
+  cre_classes = sub(".*\\.", "", c(pair$CRE1, pair$CRE2))
+  if (is.null(cre_colors)) {
+    cre_colors = unname(CCRE_COLORS[cre_classes])
+    cre_colors[is.na(cre_colors)] = "grey40"
+  }
+  stopifnot(length(cre_colors) == 2L, !anyNA(cre_colors))
+  cre = data.frame(
+    left = c(pair$cre1_start, pair$cre2_start) + 1L - anchor$anchor,
+    right = c(pair$cre1_end, pair$cre2_end) - anchor$anchor,
+    label = paste0(c("CRE1 (", "CRE2 ("), cre_classes, ")"), color = cre_colors)
+  highlight = function() geom_rect(data = cre,
+    aes(xmin = left, xmax = right, ymin = -Inf, ymax = Inf),
+    inherit.aes = FALSE, fill = highlight_color, alpha = highlight_alpha)
+  annotation = ggplot(cre) + highlight() +
+    geom_rect(aes(xmin = left, xmax = right, ymin = .3, ymax = .6, fill = color)) +
+    geom_text(aes(x = (left + right) / 2, y = .8, label = label), size = 3) +
+    geom_vline(xintercept = 0, color = "#984EA3", linetype = "dashed", linewidth = .4) +
+    annotate("point", x = 0, y = .1, shape = 18, size = 3, color = "#984EA3") +
+    scale_fill_identity() + scale_x_continuous(limits = bounds, expand = c(0, 0)) +
+    scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
+    labs(title = if (is.null(title)) paste0(region$annotation, " | full-window, phased molecules") else title,
+      subtitle = sprintf("%s:%s %s>%s | dashed line at SNP (0 bp) | %d molecules",
+        region$chr, format(region$focal_pos, big.mark = ",", scientific = FALSE),
+        region$ref, region$alt, nrow(a)), x = NULL, y = NULL) +
+    cowplot::theme_cowplot(font_size = 10) +
+    theme(axis.text = element_blank(), axis.ticks = element_blank(), axis.line = element_blank())
+  draw = function(tracks, ylabel) {
+    # FALSE omits sample-local HP1/HP2; the existing group and sample bars remain.
+    p = plot_smf_reads(result, records, sample_colors, tracks = tracks, include_haplotype = FALSE,
+      bar_palette = allele_colors, legend_extra = names(allele_colors), legend_drop = FALSE)
+    # Put yellow behind the read marks so their original colors remain intact.
+    p$layers = c(list(highlight()), p$layers)
+    p + geom_vline(xintercept = 0, color = "#984EA3", linetype = "dashed", linewidth = .4) +
+      geom_vline(xintercept = c(cre$left, cre$right), color = "grey60",
+        linetype = "dotted", linewidth = .25) +
+      labs(title = NULL, subtitle = NULL, y = ylabel,
+        caption = "Left bars: SNP allele, sample. Shaded bands: tested cCREs.")
+  }
+  m6a = draw("m6A", "m6A: one row per molecule")
+  footprints = draw(LCL_FOOTPRINT_TRACKS, "Footprints: same molecule order")
+  read_height = max(min_read_height, row_height * nrow(a) + 1.8)
+  combined = cowplot::plot_grid(annotation, m6a, footprints, ncol = 1,
+    align = "v", axis = "lr", rel_heights = c(1.1, read_height, read_height))
+  list(panels = list(combined = combined, m6a = m6a, footprints = footprints),
+    height = 1.1 + 2 * read_height)
+}
+
+#################################################
+# assign consistent REF and ALT colors
+#################################################
+# Return named colors using the region-specific reference and alternative bases.
+pair_allele_colors = function(region) {
+  setNames(c('#FDBE85', '#9ECAE1'),
+    c(paste0('REF-', region$ref), paste0('ALT-', region$alt)))
+}
+
+#################################################
+# attach phased focal-SNP alleles to molecules
+#################################################
+# Match the phasing audit by sample and original read ID.
+# Assign REF/ALT only for phased heterozygous genotypes; retain exclusion reasons for other reads.
+annotate_pair_alleles = function(result, audit) {
+  a = result$assignments
+  audit = as.data.frame(audit)
+  keys = paste(audit$sample_name, audit$original_RID)
+  stopifnot(!anyDuplicated(keys))
+  matched = match(paste(a$sample_name, a$original_RID), keys)
+  status = audit$allele_status[matched]
+  genotype = audit$focal_genotype[matched]
+  bases = sub('.*: ', '', audit$allele_label[matched])
+  known = !is.na(status) & status == 'phased_focal_genotype' &
+    genotype %in% c('0|1', '1|0') & bases %in% c(result$region$ref, result$region$alt)
+  allele = rep('Unassigned', nrow(a))
+  allele[known] = ifelse(bases[known] == result$region$ref,
+    paste0('REF-', result$region$ref), paste0('ALT-', result$region$alt))
+  a$allele_group = factor(allele, levels = c(names(pair_allele_colors(result$region)), "Unassigned"))
+  a$focal_genotype = genotype
+  a$allele_status = ifelse(is.na(status), 'no_phasing_record', status)
+  a$allele_assigned = known
+  result$assignments = a
+  result
+}
+
+# Filter before computing either distance matrix or graph. The audit retains exclusions.
+#################################################
+# cluster allele-assigned molecules by m6A pattern
+#################################################
+# Exclude unassigned molecules before Manhattan distances and Leiden clustering.
+# Preserve allele metadata and record the number of excluded molecules.
+cluster_phased_pair = function(input, audit, config) {
+  input = annotate_pair_alleles(input, audit)
+  keep = input$assignments$allele_assigned
+  a = droplevels(input$assignments[keep, , drop = FALSE])
+  if (nrow(a) < 3L) stop("At least three REF/ALT-assigned full-window reads are required for clustering.")
+  mat = input$site_met_mat[a$RID, , drop = FALSE]
+  region = input$region
+  result = leiden_manhattan_cluster(mat, a, region$analysis_start, region$analysis_end,
+    window_size = 0L, k_neighbors = config$leiden_k_neighbors,
+    resolution = config$leiden_resolution, seed = config$leiden_seed)
+  meta = a[match(result$assignments$RID, a$RID), , drop = FALSE]
+  for (key in setdiff(names(meta), names(result$assignments))) result$assignments[[key]] = meta[[key]]
+  result$region = region
+  result$site_met_mat = mat[result$assignments$RID, , drop = FALSE]
+  result$params$read_filter = "full-window; phased heterozygous focal SNP; REF/ALT assigned"
+  result$params$n_input_full_window = nrow(input$assignments)
+  result$params$n_unassigned_excluded = sum(!keep)
+  stopifnot(all(result$assignments$allele_assigned),
+    !anyNA(result$assignments$allele_group),
+    !any(result$assignments$allele_group == "Unassigned"))
+  result
+}
+
+#################################################
+# build heatmap row annotations
+#################################################
+# Create sample and focal-allele color bars, optionally including the cluster assignment.
+# Require every plotted molecule to have a recognized REF/ALT label.
+pair_read_annotations = function(assignments, region, include_cluster = TRUE) {
+  stopifnot(all(as.character(assignments$allele_group) %in% names(pair_allele_colors(region))))
+  samples = sample_palette(assignments$sample_name)
+  df = data.frame(sample = factor(sub('_.*$', '', assignments$sample_name), levels = names(samples)),
+    allele = factor(assignments$allele_group, levels = names(pair_allele_colors(region))))
+  colors = list(sample = samples, allele = pair_allele_colors(region))
+  if (include_cluster) {
+    df = data.frame(cluster = assignments$cluster, df)
+    colors = c(list(cluster = cluster_id_palette(levels(assignments$cluster))), colors)
+  }
+  stopifnot(!anyNA(df))
+  ComplexHeatmap::rowAnnotation(df = df, col = colors,
+    annotation_name_gp = grid::gpar(fontsize = 8),
+    annotation_legend_param = list(allele = list(title = 'Focal SNP allele')))
+}
+
+#################################################
+# summarize allele composition within clusters
+#################################################
+# Count REF/ALT molecules per cluster and return the counts and a stacked fraction plot.
+pair_cluster_alleles = function(result, title) {
+  counts = as.data.table(as.data.frame(table(cluster = result$assignments$cluster,
+    allele = result$assignments$allele_group)))
+  setnames(counts, 'Freq', 'n_reads')
+  counts[, total_reads := sum(n_reads), by = cluster]
+  counts[, fraction := n_reads / total_reads]
+  p = ggplot(counts, aes(cluster, fraction, fill = allele)) + geom_col() +
+    scale_fill_manual(values = pair_allele_colors(result$region), drop = FALSE) +
+    scale_y_continuous(labels = scales::percent) + cowplot::theme_cowplot(font_size = 10) +
+    labs(title = title, x = 'Cluster', y = 'Fraction of molecules in cluster', fill = 'Focal SNP allele')
+  list(counts = counts, plot = p)
+}
+
+# pair-m6a-heatmap-functions
+# Reusable wrapper with a top track aggregated over the displayed phased molecules.
+#################################################
+# build a base-resolution m6A heatmap
+#################################################
+# Order full-window molecules by cluster or allele and add sample/allele row annotations.
+# Include aggregate m6A and CRE annotations while retaining the original base coordinates.
+# Drawn by plot_m6a_read_figure() (parsing_functions/plotting_functions.r): aggregate m6A line, cCRE track,
+# yellow cCRE shading and the dashed focal-SNP line over the reads and the aggregate track.
+pair_m6a_heatmap = function(result, pair, split_by_cluster = TRUE,
+    cluster_label = "Manhattan + Leiden clusters") {
+  region = result$region
+  a = result$assignments
+  positions = seq.int(region$analysis_start, region$analysis_end)
+  stopifnot(identical(rownames(result$site_met_mat), a$RID),
+    all(a$start <= region$analysis_start), all(a$end >= region$analysis_end))
+  aggregate = numeric(length(positions))
+  aggregate[match(as.integer(colnames(result$site_met_mat)), positions)] =
+    as.numeric(Matrix::colMeans(result$site_met_mat))
+  if (!split_by_cluster) {
+    result$assignments$cluster = factor(rep("All phased molecules", nrow(a)))
+  }
+  cre_track = rep("Outside tested CREs", length(positions))
+  cre_track[positions > pair$cre1_start & positions <= pair$cre1_end] = "CRE1"
+  cre_track[positions > pair$cre2_start & positions <= pair$cre2_end] = "CRE2"
+  title = paste0(region$annotation, " | ", nrow(a), " full-window phased molecules | ",
+    if (split_by_cluster) cluster_label else "no clustering",
+    "\nTop: fraction of displayed phased molecules with m6A; Unassigned reads excluded\n",
+    region$chr, ":", region$analysis_start, "-", region$analysis_end)
+  heatmap_options = list(column_title_gp = grid::gpar(fontsize = 10))
+  ordering = order(result$assignments$cluster, a$start, a$RID)
+  heatmap_options$left_annotation = pair_read_annotations(
+    result$assignments[ordering, , drop = FALSE], region, include_cluster = split_by_cluster)
+  if (!split_by_cluster) {
+    heatmap_options["row_split"] = list(NULL)
+    heatmap_options["row_title"] = list(NULL)
+  }
+  figure = plot_m6a_read_figure(result, sample_palette(a$sample_name), profiles = "aggregate",
+    aggregate = list(name = "Phased_reads_m6A", label = "Phased-read m6A"),
+    intervals = list(name = "Tested_CREs", label = "cCREs", values = cre_track,
+      colors = c(CRE1 = "#FFFF00", CRE2 = "#FFFF00", "Outside tested CREs" = "white"), height = 3),
+    shading = data.frame(start = c(pair$cre1_start, pair$cre2_start), end = c(pair$cre1_end, pair$cre2_end)),
+    lines = data.frame(pos = region$focal_pos, col = "#984EA3", lty = 2, lwd = .7), line_tracks = "profiles",
+    title = title, heatmap_options = heatmap_options,
+    draw_options = list(heatmap_legend_side = "right", annotation_legend_side = "right"))
+  list(heatmap = figure$heatmap, draw = figure$draw, aggregate = data.table(position = positions,
+    m6a_fraction = aggregate, n_molecules = nrow(a)))
+}
+
+#################################################
+# render and annotate a CRE-pair heatmap
+#################################################
+# Draw a pair_m6a_heatmap() result with its cCRE shading and focal SNP line.
+draw_pair_m6a_heatmap = function(x) x$draw(x$heatmap)
+
+#################################################
+# generate phased molecule figures for one CRE pair
+#################################################
+# Resolve the pair and focal SNP, load only the 27 phased samples, and check pooled counts.
+# Keep full-window allele-assigned molecules for tracks and Manhattan/Leiden clustering.
+# Write PDFs and return the plot objects, read audits, clustering results, and output paths.
+plot_cre_pair = function(cre_pair, label = NULL, output_prefix = NULL,
+    pooled_pairs = pooled, allele_pairs = pair_allele, config = params,
+    output_dir = examples_dir, region_description = NULL) {
+  # Accept a complete CRE_pair ID or the two full CRE IDs in either order.
+  if (!is.character(cre_pair) || !length(cre_pair) %in% c(1L, 2L) ||
+      anyNA(cre_pair) || any(!nzchar(cre_pair)))
+    stop("cre_pair must be one CRE_pair ID or a vector containing two full CRE IDs.")
+  candidates = if (length(cre_pair) == 1L) cre_pair else
+    c(paste(cre_pair, collapse = "-"), paste(rev(cre_pair), collapse = "-"))
+  pair = copy(as.data.table(pooled_pairs)[CRE_pair %in% candidates])
+  if (nrow(pair) != 1L) stop("Expected exactly one matching row in pooled_pairs; found ", nrow(pair), ".")
+  pair_id = pair$CRE_pair
+  pair_allele_row = copy(as.data.table(allele_pairs)[CRE_pair == pair_id])
+  if (nrow(pair_allele_row) != 1L || is.na(pair_allele_row$variant_id) ||
+      !nzchar(pair_allele_row$variant_id))
+    stop("The selected pair must have exactly one allele-test row with a focal SNV.")
+  short_ids = sub("^[^.]+\\.([^.]+)\\..*$", "\\1", c(pair$CRE1, pair$CRE2))
+  if (is.null(label) && "gene_names" %in% names(pair) && !is.na(pair$gene_names)) {
+    symbols = trimws(strsplit(pair$gene_names, ";", fixed = TRUE)[[1]])
+    symbols = unique(symbols[nzchar(symbols) & !grepl("^ENSG[0-9]+", symbols)])
+    if (length(symbols)) label = paste(symbols, collapse = "; ")
+  }
+  folder_label = if (is.null(label)) "CRE_pair" else label
+  if (is.null(label)) label = paste(short_ids, collapse = " / ")
+  if (is.null(output_prefix)) output_prefix = paste0("LCL_allele_specific_co_access_", paste(short_ids, collapse = "_"))
+  if (length(label) != 1L || is.na(label) || !nzchar(label)) stop("label must be one nonempty string.")
+  if (length(output_prefix) != 1L || is.na(output_prefix) ||
+      !grepl("^[A-Za-z0-9][A-Za-z0-9_.-]*$", output_prefix))
+    stop("output_prefix must be a filename stem containing letters, numbers, dots, underscores or hyphens.")
+  stopifnot(length(config$locus_flank_bp) == 1L, is.finite(config$locus_flank_bp),
+    config$locus_flank_bp >= 0)
+  folder_label = gsub("[^A-Za-z0-9_.-]+", "_", folder_label)
+  output_dir = file.path(output_dir, paste0(folder_label, "_", paste(short_ids, collapse = "__")))
+  dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+  molecule_manifest = allele_specific_sample_manifest(config)
+  stopifnot(!anyDuplicated(molecule_manifest$sample_name))
+  snp = strsplit(pair_allele_row$variant_id, ":", fixed = TRUE)[[1]]
+  if (length(snp) != 4L || snp[1] != pair$chrom ||
+      !all(snp[3:4] %in% c("A", "C", "G", "T")) || snp[3] == snp[4] ||
+      is.na(suppressWarnings(as.integer(snp[2]))))
+    stop("The selected pair requires a valid focal SNV (chromosome:position:REF:ALT).")
+  pair_region = data.frame(region_id = paste0(output_prefix, "_coaccessible_pair"), region_type = "coaccess_pair",
+    annotation = label, chr = pair$chrom,
+    start = max(0L, min(pair$cre1_start, pair$cre2_start) - config$locus_flank_bp),
+    end = max(pair$cre1_end, pair$cre2_end) + config$locus_flank_bp,
+    focal_pos = as.integer(snp[2]), focal_snp = paste0(snp[1], ":", snp[2]),
+    ref = snp[3], alt = snp[4])
+  pair_region$analysis_start = pair_region$start + 1L
+  pair_region$analysis_end = pair_region$end
+  pair_region$width = pair_region$end - pair_region$start
+  if (is.null(region_description)) region_description = paste0("CRE pair at the ", label, " locus")
+  if (length(region_description) != 1L || is.na(region_description) || !nzchar(region_description))
+    stop("region_description must be one nonempty string.")
+  pair_region$gene_label = label
+  pair_region$region_description = region_description
+  # Titles use the complete displayed window, in 1-based inclusive hg38 coordinates.
+  pair_region$annotation = paste0(label, " | ", region_description, "\n",
+    pair_region$chr, ":", format(pair_region$analysis_start, big.mark = ",", scientific = FALSE, trim = TRUE),
+    "-", format(pair_region$analysis_end, big.mark = ",", scientific = FALSE, trim = TRUE), " (hg38)")
+  phased_input = lcl_build_phased_m6a_input(pair_region, as.data.frame(molecule_manifest),
+    config$fire_root, config$phasing_root)
+  window = list(chrom = pair_region$chr, start = pair_region$start, end = pair_region$end)
+  pair_res = load_region(window, molecule_manifest$sample_name, config$root, config$fire_root,
+    tabix_bin = config$tabix, span_source = "aligned_blocks")
+  labels_all = label_reads(pair_res,
+    list(start = pair$cre1_start, end = pair$cre1_end),
+    list(start = pair$cre2_start, end = pair$cre2_end), fire_overlap_fraction = .5)
+  original_counts = coaccess_2x2(labels_all)
+  stopifnot(identical(as.numeric(unlist(original_counts[c("neither", "cre1_only", "cre2_only", "both", "n_shared")])),
+    as.numeric(unlist(pair[, .(co_closed, CRE1_access, CRE2_access, co_access, n_shared_reads)]))))
+  a = as.data.table(phased_input$rids_df)
+  a[, key := paste(sample_name, original_RID)]
+  full_primary = pair_res$spans[start <= window$start & end >= window$end, key]
+  a[, plot_retained := key %in% full_primary & key %in% labels_all[shared == TRUE, key]]
+  # Keep the phasing audit, including full-span molecules excluded by phasing.
+  audit = as.data.table(phased_input$read_filter_audit)
+  audit[, plot_retained := RID %in% a[plot_retained == TRUE, RID]]
+  a = a[plot_retained == TRUE]
+  stopifnot(nrow(a) > 0L, !anyDuplicated(a$key), all(a$haplotype %in% c("HP1", "HP2")),
+    all(a$focal_genotype %in% c("0|1", "1|0")), all(a$allele_status == "phased_focal_genotype"))
+  allele_bases = sub(".*: ", "", a$allele_label)
+  stopifnot(all(allele_bases %in% c(snp[3], snp[4])))
+  a[, allele_group := factor(ifelse(allele_bases == snp[3], paste0("REF-", snp[3]), paste0("ALT-", snp[4])),
+    levels = c(paste0("REF-", snp[3]), paste0("ALT-", snp[4])))]
+  a[, cluster := allele_group] # Renderer facet variable; no clustering is performed.
+  pair_labels = merge(a, labels_all[, .(key, shared, acc1, acc2, config)], by = "key", sort = FALSE)
+  pair_labels[, `:=`(CRE_pair = pair_id,
+    donor = molecule_manifest$donor[match(sample_name, molecule_manifest$sample_name)],
+    variant_id = pair_allele_row$variant_id,
+    primary_start = pair_res$spans$start[match(key, pair_res$spans$key)],
+    primary_end = pair_res$spans$end[match(key, pair_res$spans$key)])]
+  pair_contributions = pair_labels[, .(n_shared = .N, both = sum(acc1 & acc2),
+    cre1_only = sum(acc1 & !acc2), cre2_only = sum(!acc1 & acc2), neither = sum(!acc1 & !acc2)),
+    by = .(sample_name, donor, allele_group)]
+  pair_result = list(region = pair_region, assignments = as.data.frame(a),
+    site_met_mat = phased_input$met_mat[a$RID, , drop = FALSE])
+  # Footprints keep the autocorrelation figure's size ranges and colors.
+  # Apply the size filter before clipping calls at aligned-block gaps.
+  display_res = pair_res
+  display_res$blocks = NULL
+  display_res = load_ft_tracks(display_res, keys = a$key, ft_root = config$fire_root,
+    tabix_bin = config$tabix, nuc_source = "ft", tf_source = "recalled_tf", tf_root = config$tf_root)
+  nuc = copy(display_res$nuc)[end - start >= 130 & end - start <= 160]
+  nuc[, track := "ft_nuc_130-160bp"]
+  nuc = clip_to_aligned_blocks(nuc, pair_res$blocks)
+  tf = clip_to_aligned_blocks(copy(display_res$size_fps), pair_res$blocks)
+  tf[, track := paste0("FiberHMM_", sub("^size", "", class), "bp")]
+  footprints = rbindlist(list(nuc[, .(key, start, end, track)], tf[, .(key, start, end, track)]))
+  footprints[, RID := a$RID[match(key, a$key)]]
+  stopifnot(!anyNA(footprints$RID))
+  records = rbindlist(list(as.data.table(m6a_intervals(pair_result)), footprints), fill = TRUE)
+  pair_plot = plot_phased_pair_tracks(pair_result, as.data.frame(records), pair)
+  bar_data = pair_labels[, .N, by = .(sample_name, allele_group, config)]
+  pair_plot$bars = ggplot(bar_data, aes(x = sub("_.*$", "", sample_name), y = N, fill = config)) +
+    geom_col(position = "fill") + facet_grid(allele_group ~ .) + scale_fill_manual(values = CONFIG_COLS, drop = FALSE) +
+    scale_y_continuous(labels = scales::percent) + cowplot::theme_cowplot(font_size = 10) +
+    theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = .5), legend.position = "bottom") +
+    labs(x = "Sample", y = "Fraction of retained molecules", fill = "Configuration",
+      title = paste0(pair_region$annotation, " | full-window phased molecules by SNP allele"))
+  ggsave(file.path(output_dir, paste0(output_prefix, "_molecule_tracks.pdf")), pair_plot$panels$combined,
+    width = 12, height = pair_plot$height, limitsize = FALSE)
+  ggsave(file.path(output_dir, paste0(output_prefix, "_configurations.pdf")), pair_plot$bars,
+    width = 12, height = 6)
+  pair_all_input = assemble_region_m6a(as.data.frame(molecule_manifest), pair_region,
+    full_span = TRUE, matrix_dir = NULL, reuse = FALSE)
+  input = list(region = pair_region, assignments = as.data.frame(pair_all_input$rids_df),
+    site_met_mat = pair_all_input$met_mat)
+  all_keys = paste(input$assignments$sample_name, input$assignments$original_RID)
+  input$assignments$in_phased_plot = all_keys %in% pair_labels$key
+  input$assignments$coaccess_eligible = all_keys %in% labels_all[shared == TRUE, key]
+  input$assignments$n_m6a_calls = as.numeric(Matrix::rowSums(input$site_met_mat))
+  stopifnot(nrow(input$assignments) == sum(pair_all_input$qc$full_span_reads),
+    identical(input$assignments$RID, rownames(input$site_met_mat)),
+    sum(input$assignments$in_phased_plot) == nrow(pair_labels))
+  input = annotate_pair_alleles(input, audit)
+  pair_clustered = cluster_phased_pair(input, audit, config)
+  pair_heatmap_unclustered = pair_m6a_heatmap(pair_clustered, pair, split_by_cluster = FALSE)
+  pair_heatmap_leiden = pair_m6a_heatmap(pair_clustered, pair, split_by_cluster = TRUE)
+  pair_heatmap_height = max(8, .012 * nrow(pair_clustered$assignments) + 3)
+  for (kind in c("phased", "leiden")) {
+    heatmap = if (kind == "phased") pair_heatmap_unclustered else pair_heatmap_leiden
+    save_figure(heatmap, file.path(output_dir, paste0(output_prefix, "_m6a_heatmap_", kind, ".pdf")),
+      width = 14, height = pair_heatmap_height, draw = draw_pair_m6a_heatmap)
+  }
+  # Dense profiles retain zero-call positions, with the denominator fixed within each group.
+  positions = pair_heatmap_unclustered$aggregate$position
+  groups = levels(pair_clustered$assignments$cluster)
+  pair_cluster_profiles = rbindlist(lapply(c("All phased molecules", groups), function(group) {
+    selected = if (group == "All phased molecules") rep(TRUE, nrow(pair_clustered$assignments)) else
+      pair_clustered$assignments$cluster == group
+    fraction = numeric(length(positions))
+    fraction[match(as.integer(colnames(pair_clustered$site_met_mat)), positions)] =
+      as.numeric(Matrix::colMeans(pair_clustered$site_met_mat[selected, , drop = FALSE]))
+    data.table(group = group, position = positions, fraction = fraction, n_reads = sum(selected))
+  }))
+  pair_cluster_profiles[, group := factor(group, levels = c("All phased molecules", groups))]
+  cre_bands = data.frame(left = c(pair$cre1_start, pair$cre2_start) + 1L,
+    right = c(pair$cre1_end, pair$cre2_end))
+  pair_profile_plot = ggplot(pair_cluster_profiles, aes(position, fraction, color = group)) +
+    geom_rect(data = cre_bands, aes(xmin = left, xmax = right, ymin = -Inf, ymax = Inf),
+      inherit.aes = FALSE, fill = "#FFFF00", alpha = .22) + geom_line(linewidth = .35) +
+    facet_grid(group ~ .) + geom_vline(xintercept = pair_region$focal_pos,
+      color = "#984EA3", linetype = "dashed") +
+    scale_color_manual(values = c("All phased molecules" = "#333333", cluster_id_palette(groups))) +
+    scale_y_continuous(limits = c(0, 1)) + cowplot::theme_cowplot(font_size = 10) +
+    theme(legend.position = "none") +
+    labs(title = paste0(pair_region$annotation, " | aggregate and Leiden-cluster m6A profiles"),
+      x = paste0(pair_region$chr, " position (1-based)"), y = "Fraction of group molecules with m6A")
+  pair_allele_composition = pair_cluster_alleles(pair_clustered,
+    paste0(pair_region$annotation, " | allele composition of m6A Leiden clusters"))
+  ggsave(file.path(output_dir, paste0(output_prefix, "_leiden_m6a_profiles.pdf")), pair_profile_plot,
+    width = 12, height = 1.3 * (length(groups) + 1) + 1)
+  ggsave(file.path(output_dir, paste0(output_prefix, "_leiden_allele_composition.pdf")),
+    pair_allele_composition$plot, width = 12, height = 8)
+  pdf_suffixes = c("molecule_tracks", "configurations", "m6a_heatmap_phased",
+    "m6a_heatmap_leiden", "leiden_m6a_profiles", "leiden_allele_composition")
+  files = setNames(file.path(output_dir, paste0(output_prefix, "_", pdf_suffixes, ".pdf")), pdf_suffixes)
+  stopifnot(all(file.exists(files)))
+  invisible(list(pair_id = pair_id, pair = pair, allele = pair_allele_row, region = pair_region,
+    phased = pair_result, read_labels = pair_labels, sample_counts = pair_contributions,
+    phasing_audit = audit, records = records, phased_plot = pair_plot,
+    phased_molecules = pair_clustered, heatmap_unclustered = pair_heatmap_unclustered, heatmap_leiden = pair_heatmap_leiden,
+    heatmap_height = pair_heatmap_height, cluster_profiles = pair_cluster_profiles,
+    profile_plot = pair_profile_plot, allele_composition = pair_allele_composition,
+    output_dir = output_dir, files = files))
+}
+
+# Gene models, Rao 2014 loops/domains, their tracks and the domain/CTCF figure
+# (plot_m6a_read_figure()) are in parsing_functions/plotting_functions.r.
+
+
+
+# One PDF per pair: plot_snp_genotype_molecules() (parsing_functions/plotting_functions.r) over the pair window at the pair's focal SNV, with
+# both cCREs as bands and the Rao tracks. Reads: the full-span molecules of the 27 phased samples
+# that are primary alignments covering both cCREs (plot_cre_pair()'s molecule-track universe
+# without its phasing requirement).
+#################################################
+# combine locus context with genotype-grouped molecules
+#################################################
+# Load only the 27 phased samples and verify their pooled co-accessibility counts.
+# Group full-window primary molecules by VCF genotype and HiPhase read allele, without clustering.
+# Combine gene, loop, domain, motif, cCRE, and m6A tracks into a PDF and return its data.
+plot_cre_pair_domain_ctcf = function(cre_pair, label, region_description = NULL,
+    context_flank_bp = 250000, output_dir = file.path(allele_specific_dir, "CRE_domain_CTCF_anno"),
+    config = params, models = gene_models, rao = rao_hg38) {
+  candidates = if (length(cre_pair) == 1L) cre_pair else
+    c(paste(cre_pair, collapse = "-"), paste(rev(cre_pair), collapse = "-"))
+  pair = pooled[CRE_pair %in% candidates]
+  stopifnot(nrow(pair) == 1L)
+  allele_row = pair_allele[CRE_pair == pair$CRE_pair]
+  stopifnot(nrow(allele_row) == 1L, !is.na(allele_row$variant_id))
+  snp = strsplit(allele_row$variant_id, ":", fixed = TRUE)[[1]]
+  short_ids = sub("^[^.]+\\.([^.]+)\\..*$", "\\1", c(pair$CRE1, pair$CRE2))
+  if (is.null(region_description)) region_description = paste0("CRE pair at the ", label, " locus")
+  region = data.frame(region_id = paste0(label, "_domain_ctcf"), region_type = "coaccess_pair",
+    chr = pair$chrom, start = max(0L, min(pair$cre1_start, pair$cre2_start) - config$locus_flank_bp),
+    end = max(pair$cre1_end, pair$cre2_end) + config$locus_flank_bp,
+    focal_pos = as.integer(snp[2]), focal_snp = paste0(snp[1], ":", snp[2]), ref = snp[3], alt = snp[4])
+  region$analysis_start = region$start + 1L
+  region$analysis_end = region$end
+  region$width = region$end - region$start
+  region$annotation = paste0(label, " | ", region_description, "\n", region$chr, ":",
+    format(region$analysis_start, big.mark = ","), "-", format(region$analysis_end, big.mark = ","), " (hg38)")
+
+  # reads, with the pooled 2x2 reproduced as a check of the read rule
+  manifest = allele_specific_sample_manifest(config)
+  window = list(chrom = region$chr, start = region$start, end = region$end)
+  spans = load_region(window, manifest$sample_name, config$root, config$fire_root,
+    tabix_bin = config$tabix, span_source = "aligned_blocks")
+  labels_all = label_reads(spans, list(start = pair$cre1_start, end = pair$cre1_end),
+    list(start = pair$cre2_start, end = pair$cre2_end), fire_overlap_fraction = .5)
+  counts = coaccess_2x2(labels_all)
+  stopifnot(identical(as.numeric(unlist(counts[c("neither", "cre1_only", "cre2_only", "both", "n_shared")])),
+    as.numeric(unlist(pair[, .(co_closed, CRE1_access, CRE2_access, co_access, n_shared_reads)]))))
+  keys = intersect(spans$spans[start <= window$start & end >= window$end, key],
+    labels_all[shared == TRUE, key])
+
+  classes = sub(".*\\.", "", c(pair$CRE1, pair$CRE2))
+  bands = data.frame(start = c(pair$cre1_start, pair$cre2_start), end = c(pair$cre1_end, pair$cre2_end),
+    label = paste0(c("CRE1 (", "CRE2 ("), classes, ")"),
+    color = ifelse(is.na(CCRE_COLORS[classes]), "grey40", CCRE_COLORS[classes]))
+  file = file.path(output_dir, paste0("LCL_allele_specific_co_access_", gsub("[^A-Za-z0-9_.-]+", "_", label), "_",
+    paste(short_ids, collapse = "__"), "_domain_CTCF.pdf"))
+  out = plot_snp_genotype_molecules(region = region, file = file, loops = TRUE, domains = TRUE, ctcf = TRUE, cre_bands = TRUE,
+    bands = bands, keys = keys, window_name = "pair window", context_flank_bp = context_flank_bp,
+    config = config, models = models, rao = rao)
+  invisible(c(list(pair = pair, allele = allele_row), out))
+}

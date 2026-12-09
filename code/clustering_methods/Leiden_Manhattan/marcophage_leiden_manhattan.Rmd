@@ -408,7 +408,7 @@ for (region_id in names(res)) {
          width = 7, height = 8)
 
   pdf(file.path(plots_dir, paste0("heatmap_", region_id, ".pdf")), width = 8, height = 9)
-  ComplexHeatmap::draw(plot_read_heatmap(region_res, main = region_id, region = plot_region, layout = "features"))
+  ComplexHeatmap::draw(plot_m6a_read_figure(region_res, title = region_id, region = plot_region, layout = "features", profiles = "none")$heatmap)
   dev.off()
 
   gg <- local({

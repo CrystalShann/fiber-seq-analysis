@@ -16,6 +16,9 @@ is clipped to the read's aligned blocks before the fraction is applied. Separate
 elements are never summed. Accessible reads are restricted to covering reads; hits on
 non-covering reads are counted as orphans.
 
+Continuous coverage is separate: fire_covered_bases() clips and unions all FIRE
+elements from ONE fiber in a window, without applying an overlap threshold.
+
 Import with:
     sys.path.insert(0, str(<path to code/parsing_functions>))
     import fiber_regions as fr
@@ -116,6 +119,31 @@ def expand_blocks(fields, sizes=None, min_score=None, drop_sentinels=False):
 def aligned_overlap(blocks, start, end):
     """Bases of [start, end) inside a read's aligned blocks."""
     return sum(max(0, min(e, end) - max(s, start)) for s, e in blocks)
+
+
+def fire_covered_bases(elements, start, end):
+    """Distinct FIRE-covered bases in [start, end) on ONE already-selected fiber.
+
+    elements is an iterable of zero-based, half-open (start, end) intervals.
+    Clip to the window and union overlapping elements; never merge fibers here.
+    Empty input gives zero. The caller supplies eligible fibers and denominators.
+    This continuous measure does not change region_reads()'s single-element rule.
+    """
+    if start < 0 or end <= start:
+        raise ValueError("Window must be a positive-width, nonnegative BED interval")
+    clipped = []
+    for left, right in elements:
+        if left < 0 or right <= left:
+            raise ValueError(f"Invalid FIRE interval: {(left, right)}")
+        left, right = max(left, start), min(right, end)
+        if left < right:
+            clipped.append((left, right))
+    covered = 0
+    previous_end = start
+    for left, right in sorted(clipped):
+        covered += max(0, right - max(left, previous_end))
+        previous_end = max(previous_end, right)
+    return covered
 
 
 #################################################

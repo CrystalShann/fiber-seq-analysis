@@ -157,10 +157,10 @@ clusters individual Fiber-seq molecules by their m6A accessibility patterns arou
 Heatmap of the 5,000 randomly sampled reads used for clustering, grouped by cluster: each row is one read's m6A calls across the TSS +/- 1 kb window. Top panels show cluster's m6A fraction at observed sites
 
 ```{r heatmap, fig.width=14, fig.height=11 + 0.55 * get("k", knitr::knit_global())}
-ht <- pol2_observed_heatmap(res, sample_colors, observed_profile)
-save_figure(ht, file.path(cfg$output, "plots", "molecule_heatmap.pdf"), width = 14, height = 11 + 0.55 * k,
-            draw = function(h) pol2_draw_heatmap(h, clusters, profiles = TRUE))
-pol2_draw_heatmap(ht, clusters, profiles = TRUE)
+figure <- pol2_observed_heatmap(res, sample_colors, observed_profile)
+save_figure(figure$heatmap, file.path(cfg$output, "plots", "molecule_heatmap.pdf"), width = 14, height = 11 + 0.55 * k,
+            draw = figure$draw)
+figure$draw()
 ```
 
 Clusters ordered by median pausing index (lowest on top): the same reads (left), each cluster's mean m6A profile in 50 bp bins (middle) and Pol II enrichment (right)
@@ -389,7 +389,7 @@ for (i in seq_len(nrow(promoters))) {
       coord=coord_cartesian(xlim=lim,expand=FALSE)),labels=list(x=NULL,y="Motif"),
     theme=theme_fiberseq("classic",base_size=8))
   # Bottom: one row per read, footprints in the standard colours, cluster colour bar
-  molecules <- plot_molecules(as.data.frame(rows),as.data.frame(tracks),ex,"cluster",labels,
+  molecules <- plot_smf_reads(as.data.frame(rows),as.data.frame(tracks),region=ex,coordinates="identity",interval_coordinates="edges",group_col="cluster",group_labels=labels,
     bar_cols="cluster",bar_palette=cols,track_colors=MOLECULE_TRACK_COLORS,breaks=seq(-1000,1000,250)) +
     labs(x="Position relative to this promoter's TSS (bp); oriented by transcription")
   molecules <- .fiberseq_add_highlights(molecules,band)

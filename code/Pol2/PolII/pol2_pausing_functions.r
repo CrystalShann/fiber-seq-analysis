@@ -67,14 +67,14 @@ READ_ROW_IN   <- 0.025               # PDF inches per read
 X_LABEL       <- "bp from the TSS (upstream < 0; transcription ->)"
 
 suppressPackageStartupMessages({ library(rtracklayer); library(ggplot2); library(patchwork) })
-source(PLOTTING)   # theme_fiberseq(), save_figure(), plot_read_heatmap(), plot_group_profile(),
-                   # plot_molecules(), stack_rows(), molecule_xlim(), cluster_id_palette(),
+source(PLOTTING)   # theme_fiberseq(), save_figure(), plot_m6a_read_figure(), plot_group_profile(),
+                   # plot_smf_reads(), stack_rows(), molecule_xlim(), cluster_id_palette(),
                    # MOLECULE_TRACK_COLORS
 source(PARSING)    # assign_size_class(), read_tabix_region(), convert_ft_bed12_to_bed6(),
                    # assemble_region_m6a()
 source(file.path(LEIDEN_DIR, "leiden_manhattan_functions.r"))   # leiden_manhattan_cluster()
 source(file.path(LEIDEN_DIR, "leiden_manhattan_plots.r"))       # sample_palette(), plot_anchor(),
-                   # plot_positions(), cluster_site_profiles() (plot_read_heatmap() helpers)
+                   # plot_positions(), cluster_site_profiles() (plot_m6a_read_figure() helpers)
 
 # footprint classes of the molecule panels, drawing order, named as in MOLECULE_TRACK_COLORS
 FOOTPRINT_CLASSES <- c("nucleosome 130-160 bp",
@@ -280,7 +280,7 @@ example_region <- function(g) {
              region_type = "promoter", strand = g$strand, tss = g$tss, annotation = "")
 }
 
-# plot_molecules() window in TSS-relative bp; start = end = 0 puts its dashed lines on the TSS
+# plot_smf_reads() window in TSS-relative bp; start = end = 0 puts its dashed lines on the TSS
 example_window <- function() {
   data.frame(chrom = "TSS", start = 0, end = 0,
              window_start = EXAMPLE_RANGE[1], window_end = EXAMPLE_RANGE[2])
@@ -298,7 +298,7 @@ example_rows <- function(read_order, meta, cluster = factor(rep("all reads", len
              sample_name = as.character(meta$sample_name[match(read_order, meta$RID)]))
 }
 
-# Nucleosome and TF footprint intervals as plot_molecules() tracks
+# Nucleosome and TF footprint intervals as plot_smf_reads() tracks
 #
 # 1. label the nucleosomes with the single nucleosome class
 # 2. label the TF footprints by assign_size_class(TF_BREAKS); a size outside 10-80 bp is an error
@@ -326,7 +326,7 @@ footprint_caption <- function(g) paste0(
 #
 # 1. take the rows in plot order and the sample colours of the samples they come from
 # 2. choose the row annotation: cluster bar when clustered, sample bar when not
-# 3. plot_read_heatmap() draws the m6A matrix in genomic layout, one slice per cluster,
+# 3. plot_m6a_read_figure() draws the m6A matrix in genomic layout, one slice per cluster,
 #    with the per-cluster m6A fraction at observed sites above it
 # 4. decorate every slice and every profile with the TSS line
 # 5. save a PDF whose height grows with the number of clusters
@@ -343,22 +343,13 @@ plot_example_m6a <- function(g, dat, rows, output, clustered, show_samples = TRU
   if (!show_samples) options$left_annotation <- ComplexHeatmap::rowAnnotation(
     cluster = rows$cluster, col = list(cluster = cluster_id_palette(levels(rows$cluster))))
   # unclustered: the single all-reads accessibility track is filled black
-  ht <- plot_read_heatmap(list(assignments = rows, site_met_mat = dat$met_mat), example_region(g),
-                          sample_colors, show_cluster_profiles = TRUE, heatmap_options = options,
-                          cluster_colors = if (clustered) NULL else setNames("black", clusters))
-  # offset 0 is column 1 - EXAMPLE_RANGE[1] in transcription order
-  tss_x <- (0.5 - EXAMPLE_RANGE[1]) / (diff(EXAMPLE_RANGE) + 1)
-  tss_line <- function() grid::grid.lines(x = c(tss_x, tss_x), y = c(0, 1),
-                                          gp = grid::gpar(col = "#D55E00", lty = 2))
-  save_figure(ht, output, width = 10, height = 6 + 0.55 * length(clusters), draw = function(x) {
-    # room for the profile names plot_read_heatmap() draws right of the top annotation
-    ComplexHeatmap::ht_opt(HEATMAP_LEGEND_PADDING = grid::unit(22, "mm"),
-                           ANNOTATION_LEGEND_PADDING = grid::unit(22, "mm"))
-    on.exit(ComplexHeatmap::ht_opt(RESET = TRUE))
-    ComplexHeatmap::draw(x, merge_legend = TRUE)
-    for (slice in seq_along(clusters)) ComplexHeatmap::decorate_heatmap_body("m6A", tss_line(), slice = slice)
-    for (cl in clusters) ComplexHeatmap::decorate_annotation(paste0(cl, " m6A"), tss_line())
-  })
+  plot_m6a_read_figure(list(assignments = rows, site_met_mat = dat$met_mat),
+    region = example_region(g), sample_colors = sample_colors,
+    file = output, width = 10, height = 6 + 0.55 * length(clusters),
+    profiles = "groups", heatmap_options = options,
+    group_colors = if (clustered) NULL else setNames("black", clusters), legend_padding = 22,
+    lines = data.frame(pos = example_region(g)$tss, col = "#D55E00", lty = 2, lwd = 1))
+
 }
 
 # Footprint molecule panels of the same rows, one facet per cluster
@@ -367,7 +358,7 @@ plot_example_m6a <- function(g, dat, rows, output, clustered, show_samples = TRU
 #    of the reads, cluster bar right-most
 # 2. cluster_site_profiles() for the per-cluster m6A fraction, restricted to the sites
 #    observed anywhere in the cohort, drawn as the top panel, one bar per base
-# 3. plot_molecules() draws one facet per cluster with the footprint_tracks() intervals
+# 3. plot_smf_reads() draws one facet per cluster with the footprint_tracks() intervals
 # 4. stack the two panels, size the figure by the read count and save a PDF
 plot_example_footprints <- function(g, dat, bundle, rows, output, clustered, show_samples = TRUE) {
   region <- example_region(g)
@@ -400,8 +391,8 @@ plot_example_footprints <- function(g, dat, bundle, rows, output, clustered, sho
           axis.text.x = element_blank(), axis.ticks.x = element_blank())
 
   n <- table(rows$cluster)
-  molecules <- plot_molecules(rows, footprint_tracks(bundle), ex, "cluster",
-      setNames(sprintf("%s\n(n=%d)", names(n), as.integer(n)), names(n)),
+  molecules <- plot_smf_reads(rows, footprint_tracks(bundle), region = ex, coordinates = "identity", interval_coordinates = "edges", group_col = "cluster",
+      group_labels = setNames(sprintf("%s\n(n=%d)", names(n), as.integer(n)), names(n)),
       bar_cols = left_bars, right_bar_cols = right_bars, bar_palette = c(cluster_colors, sample_colors),
       legend_extra = if (show_samples) names(sample_colors) else NULL,
       track_colors = MOLECULE_TRACK_COLORS[FOOTPRINT_CLASSES],
@@ -519,7 +510,7 @@ plot_read_level <- function(g, bundle, read_order, output, met_mat = NULL, tata_
       theme(axis.text.y = element_blank(), axis.ticks.y = element_blank(), axis.line.y = element_blank())
   }
 
-  molecules <- shade(plot_molecules(rows, footprint_tracks(bundle), ex, "group", facet_labels,
+  molecules <- shade(plot_smf_reads(rows, footprint_tracks(bundle), region = ex, coordinates = "identity", interval_coordinates = "edges", group_col = "group", group_labels = facet_labels,
       track_colors = MOLECULE_TRACK_COLORS[FOOTPRINT_CLASSES], breaks = breaks)) +
     labs(x = X_LABEL) + theme(legend.position = "top")
 

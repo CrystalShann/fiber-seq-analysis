@@ -394,12 +394,13 @@ leiden_consensus_partition <- function(graph, resolution = 1, n_iterations = -1,
   }
   # fraction of the partitions that co-cluster each pair of reads
   coclustering <- function(memb) {
-    D <- Reduce(`+`, lapply(seq_len(ncol(memb)), function(p) {
-      ind <- Matrix::sparseMatrix(i = seq_along(reads), j = memb[, p], x = 1)
-      as.matrix(Matrix::tcrossprod(ind))
-    })) / ncol(memb)
-    dimnames(D) <- list(reads, reads)
-    D
+    coassignment <- matrix(0, nrow = length(reads), ncol = length(reads),
+                           dimnames = list(reads, reads))
+    for (partition_index in seq_len(ncol(memb))) {
+      indicator <- Matrix::sparseMatrix(i = seq_along(reads), j = memb[, partition_index], x = 1)
+      coassignment <- coassignment + as.matrix(Matrix::tcrossprod(indicator))
+    }
+    coassignment / ncol(memb)
   }
   # TRUE when two partitions group the reads identically, whatever the labels
   same_grouping <- function(a, b) {

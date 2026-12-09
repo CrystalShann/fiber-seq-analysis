@@ -1,9 +1,9 @@
 # Figures of the pooled Pol II clustering, built with the shared Leiden-Manhattan
-# helpers (plot_read_heatmap(), plot_group_profile(), plot_stacked_proportion(),
-# stack_rows(), plot_molecules(), cluster_id_palette(), sample_palette(),
+# helpers (plot_m6a_read_figure(), plot_group_profile(), plot_stacked_proportion(),
+# stack_rows(), plot_smf_reads(), cluster_id_palette(), sample_palette(),
 # save_figure()). Load them first with pol2_load_helpers(). Clusters are drawn in
 # numeric cluster order, except the enrichment composite (saved PI order).
-# plot_molecules() calls ggplot2 functions unqualified.
+# plot_smf_reads() is the shared footprint renderer.
 suppressPackageStartupMessages(library(ggplot2))
 
 
@@ -44,7 +44,7 @@ pol2_numeric_annotation <- function(annotation) {
 
 POL2_X_LABEL <- "Position relative to FANTOM5 dominant TSS (bp); upstream < 0"
 
-# TSS-relative stand-in region for plot_read_heatmap(): positions are already
+# TSS-relative stand-in region for plot_m6a_read_figure(): positions are already
 # strand-oriented, so tss = 0 on "+" leaves them unchanged.
 ###########################
 # Describe the promoter axis
@@ -74,7 +74,7 @@ pol2_sample_colors <- function(cfg, present) {
 }
 
 # Rows in heatmap order: cluster, then whole-window m6A proportion (passed as
-# `start`, the within-cluster sort key of plot_read_heatmap()).
+# `start`, the within-cluster sort key of plot_m6a_read_figure()).
 ###########################
 # Prepare heatmap rows
 ############################
@@ -94,54 +94,6 @@ pol2_heatmap_result <- function(x, annotation, max_reads, seed) {
                   start = m$m6a_proportion[draw], sample_name = m$sample_name[draw])
   a <- a[order(a$cluster, a$start, a$RID), , drop = FALSE]
   list(assignments = a, site_met_mat = x$sites)
-}
-
-# Draw a heatmap and mark the TSS (column 1001 of -1000..999) on every slice.
-###########################
-# Draw the TSS heatmap
-############################
-# 1. Input: A heatmap, cluster labels and a profile-display choice.
-# 2. Output: A drawn heatmap with TSS markers.
-#
-# 3. Steps:
-#    - Draw the heatmap
-#    - Mark the TSS in each cluster section
-#    - Mark profile panels when requested.
-pol2_draw_heatmap <- function(heatmap, clusters, profiles = FALSE) {
-  ComplexHeatmap::draw(heatmap, newpage = FALSE)
-  tss_x <- (1001 - 0.5) / 2000
-  ###########################
-  # Mark the TSS
-  ############################
-  # 1. Input: The TSS position from the surrounding heatmap function.
-  # 2. Output: A vertical line on the active panel.
-  #
-  # 3. Steps:
-  #    - Draw a dashed line through the TSS position.
-  tss_line <- function() grid::grid.lines(x = c(tss_x, tss_x), y = c(0, 1),
-    gp = grid::gpar(col = "#D55E00", lty = "dashed", lwd = 1.2))
-  for (slice in seq_along(clusters)) ComplexHeatmap::decorate_heatmap_body("m6A", tss_line(), slice = slice)
-  if (profiles) for (cl in clusters) ComplexHeatmap::decorate_annotation(paste0(cl, " m6A"), tss_line())
-  invisible(NULL)
-}
-
-# Leiden-Manhattan read heatmap: per-bp m6A calls, cluster and sample bars,
-# per-cluster call fraction lines on top.
-###########################
-# Build the accessibility heatmap
-############################
-# 1. Input: Prepared heatmap data and sample colors.
-# 2. Output: A molecule accessibility heatmap.
-#
-# 3. Steps:
-#    - Use the shared heatmap tool
-#    - Add sample and cluster bars
-#    - Show cluster profiles above the molecules.
-pol2_molecule_heatmap <- function(res, sample_colors) {
-  plot_read_heatmap(res, pol2_plot_region(), sample_colors, show_cluster_profiles = TRUE,
-    heatmap_options = list(column_title = paste0(
-      "Pol II clustering: ", nrow(res$assignments), " footprint-positive molecules, 31 LCL samples pooled\n",
-      "Top: m6A call fraction per cluster\n", POL2_X_LABEL), column_title_gp = grid::gpar(fontsize = 11)))
 }
 
 # Internal enrichment-composite panel: 50-bp accessibility profiles with PI labels.
@@ -240,7 +192,7 @@ pol2_plot_footprints <- function(annotation) {
 
 # Nucleosome and TF footprints (tables/molecule_footprints.tsv.gz, `tracks`
 # stage) of every heatmap molecule, one row per molecule in the heatmap's row
-# order, drawn with plot_molecules() in the MOLECULE_TRACK_COLORS of each class.
+# order, drawn with plot_smf_reads() in the MOLECULE_TRACK_COLORS of each class.
 ###########################
 # Show footprints on molecules
 ############################
@@ -261,10 +213,10 @@ pol2_plot_footprint_molecules <- function(res, footprints) {
   # nucleosomes first, TF footprints drawn on top
   tracks <- tracks[order(tracks$class), , drop = FALSE]
   n <- table(rows$cluster)
-  # start = end = 0 puts plot_molecules()' dashed region lines on the TSS.
+  # start = end = 0 puts plot_smf_reads()' dashed region lines on the TSS.
   ex <- data.frame(chrom = "TSS", start = 0, end = 0, window_start = -1000, window_end = 1000)
-  plot_molecules(rows, tracks, ex, facet_col = "cluster",
-    facet_labels = setNames(paste0(names(n), "\n(n=", n, ")"), names(n)),
+  plot_smf_reads(rows, tracks, region = ex, coordinates = "identity", interval_coordinates = "edges", group_col = "cluster",
+    group_labels = setNames(paste0(names(n), "\n(n=", n, ")"), names(n)),
     bar_cols = "cluster", bar_palette = cluster_id_palette(levels(rows$cluster)),
     track_colors = MOLECULE_TRACK_COLORS[classes],
     title = paste0("Nucleosome and FiberHMM TF footprints of ", nrow(rows), " clustered molecules")) +
@@ -311,14 +263,16 @@ pol2_clusters_and_enrichment <- function(res, annotation, sample_colors) {
   res$assignments <- res$assignments[order(res$assignments$cluster, res$assignments$start, res$assignments$RID), , drop = FALSE]
   a <- res$assignments
   clusters <- levels(a$cluster)
-  heatmap <- plot_read_heatmap(res, pol2_plot_region(), sample_colors,
+  figure <- plot_m6a_read_figure(res, region = pol2_plot_region(), sample_colors = sample_colors,
+    lines = data.frame(pos = 0, col = "#D55E00", lty = "dashed", lwd = 1.2),
+    draw_options = list(newpage = FALSE),
     heatmap_options = list(
       left_annotation = ComplexHeatmap::rowAnnotation(cluster = a$cluster,
         col = list(cluster = cluster_id_palette(clusters)), show_legend = FALSE),
       column_title = paste0("Single-molecule m6A (", nrow(a), " molecules)"),
-      column_title_gp = grid::gpar(fontsize = 10)))
+      column_title_gp = grid::gpar(fontsize = 10)), profiles = "none")
   height <- max(7, 0.9 * length(clusters) + 2)
-  grob <- grid::grid.grabExpr(pol2_draw_heatmap(heatmap, clusters), width = 7, height = height)
+  grob <- grid::grid.grabExpr(figure$draw(), width = 7, height = height)
   profiles <- cowplot::plot_grid(pol2_enrichment_profiles(annotation), pol2_plot_pi_wedge(),
                                  nrow = 1, align = "h", axis = "tb", rel_widths = c(1, 0.06))
   cowplot::plot_grid(grob, profiles, pol2_plot_signal_enrichment(annotation$summary),
@@ -326,7 +280,7 @@ pol2_clusters_and_enrichment <- function(res, annotation, sample_colors) {
 }
 
 # Every eligible molecule at one gene's FANTOM5 TSS (its chromosome feature
-# cache), as a plot_locus_molecules() result. Clustered molecules keep their
+# cache), as a plot_m6a_read_figure() result. Clustered molecules keep their
 # Leiden cluster; every other molecule gets pol2_knn_clusters()
 # (pol2_molecule_tables.R), the rule of the `project` stage.
 # Per-bp calls move from the -1000..999 axis to genomic columns.
@@ -394,7 +348,7 @@ pol2_locus_eqtl <- function(eqtl, res) {
   as.data.frame(e[, .(pos, label, variant_id, pval_nominal)])
 }
 
-# plot_locus_molecules() for one gene, without CTCF tracks: genes, its in-window
+# plot_m6a_read_figure() for one gene, without CTCF tracks: genes, its in-window
 # GTEx eVariants, cluster proportions at the TSS and in all clustered
 # molecules, per-cluster m6A profiles and every molecule.
 ###########################
@@ -426,34 +380,26 @@ pol2_locus_figure <- function(cfg, x, annotation, gene, models, eqtl = NULL) {
   labels <- setNames(sprintf("%s\n%s (%.0f%%)\n%s", names(n), plural(as.integer(n), "molecule"),
     100 * as.integer(n) / nrow(a), plural(as.integer(samples[names(n)]), "sample")), names(n))
   s <- annotation$summary
-  fig <- plot_locus_molecules(res, models, cluster_id_palette(s$cluster), marks = marks,
-    strip_label = "GTEx LCL\neVariants", group_labels = labels, show_proportions = TRUE,
-    reference_counts = setNames(s$n, s$cluster), region_label = paste(gene, "TSS"),
-    reference_label = "All clustered molecules",
-    caption =sprintf(paste("Left bars: cluster, sample. %d of %d molecules were clustered and keep their",
+  # the lead eVariant is labelled under the heatmap; every eVariant is a diamond
+  lead <- if (is.null(marks)) NULL else marks[!is.na(marks$label), , drop = FALSE]
+  if (!is.null(lead)) {
+    alleles <- tstrsplit(lead$variant_id, "_", fixed = TRUE)
+    lead <- data.frame(chr = res$region$chr, pos = lead$pos, ref = alleles[[3]], alt = alleles[[4]],
+      variant_id = sprintf("lead eVariant (p = %.1e)", lead$pval_nominal))
+  }
+  fig <- plot_m6a_read_figure(res, sample_palette(a$sample_name), width = 12,
+    height = 5 + 0.55 * nlevels(a$cluster) + max(4, 0.035 * nrow(a)), group_colors = cluster_id_palette(s$cluster),
+    legend_padding = 30,
+    heatmap_options = list(row_title = unname(labels[levels(a$cluster)])),
+    marks = marks, mark_name = "GTEx LCL eVariants", variants = lead,
+    lines = data.frame(pos = res$region$tss, col = "#984EA3", lty = 2, lwd = 0.7), models = models,
+    proportions = list(reference_counts = setNames(s$n, s$cluster), region_label = paste(gene, "TSS"),
+      reference_label = "All clustered molecules"),
+    title = res$region$annotation, subtitle = POL2_X_LABEL,
+    caption = sprintf(paste("Left bars: cluster, sample. %d of %d molecules were clustered and keep their",
       "Leiden cluster; the others take the majority cluster of their %d nearest clustered molecules",
-      "(Manhattan distance, 40 bins of 50 bp)."), sum(a$clustered), nrow(a), cfg$k_neighbors),
-    x_label = POL2_X_LABEL)
+      "(Manhattan distance, 40 bins of 50 bp)."), sum(a$clustered), nrow(a), cfg$k_neighbors))
   c(fig, list(result = res, eqtl = marks))
-}
-
-# Locus figures of cfg$locus_genes, named by gene; empty without locus_genes.
-###########################
-# Build selected gene figures
-############################
-# 1. Input: Workflow settings, saved clustering and annotations.
-# 2. Output: Figures named by gene, or an empty list.
-#
-# 3. Steps:
-#    - Read gene models and optional variants
-#    - Build a figure for each requested gene.
-pol2_locus_figures <- function(cfg, x, annotation) {
-  if (!length(cfg$locus_genes)) return(list())
-  models <- load_canonical_gene_models(cfg$gene_models)
-  eqtl <- if (is.null(cfg$eqtl_pairs)) NULL else
-    fread(cfg$eqtl_pairs, select = c("variant_id", "gene_id", "pval_nominal"))
-  setNames(lapply(cfg$locus_genes, function(g) pol2_locus_figure(cfg, x, annotation, g, models, eqtl)),
-           cfg$locus_genes)
 }
 
 ###########################
@@ -477,8 +423,9 @@ pol2_save_figures <- function(x, annotation, cfg) {
   masks <- pol2_observed_masks(cfg,x)
   profile <- pol2_observed_profile(x$sites,res$assignments,masks,
     x$molecules$tss_id[match(res$assignments$RID,x$molecules$observation_id)])
-  save_figure(pol2_observed_heatmap(res, colors, profile), file.path(plots, "molecule_heatmap.pdf"),
-              width = 14, height = 11 + 0.55 * k, draw = function(h) pol2_draw_heatmap(h, clusters, profiles = TRUE))
+  figure <- pol2_observed_heatmap(res, colors, profile)
+  save_figure(figure$heatmap, file.path(plots, "molecule_heatmap.pdf"),
+              width = 14, height = 11 + 0.55 * k, draw = figure$draw)
   save_figure(pol2_plot_footprints(annotation), file.path(plots, "footprint_positions.pdf"),
               width = 10, height = 1.4 * k + 2.5)
   tables <- file.path(cfg$output, "tables")

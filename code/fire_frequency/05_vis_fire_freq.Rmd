@@ -847,9 +847,9 @@ for (i in seq_len(nrow(top10_examples_regions))) {
   rows_C1 <- transform(rows_C, RID = leiden_RID)
   h_C1 <- min(14, 3 + 0.02 * nrow(rows_C))
   save_figure(lr, f("panel_C_leiden_heatmap"), width = 9, height = h_C1,
-    draw = function(x) plot_read_heatmap(x, layout = "fire", rows = rows_C1, window = ex,
-      cluster_colors = cl_cols, timepoint_cols = time_cols, ticks = window_breaks(ex),
-      main = example_title(ex), draw = TRUE))
+    draw = function(x) plot_m6a_read_figure(x, layout = "fire", rows = rows_C1, window = ex,
+      group_colors = cl_cols, timepoint_cols = time_cols, ticks = window_breaks(ex),
+      title = example_title(ex), draw = TRUE, profiles = "none"))
 
   ## C2: molecules by cluster -----------------------------------------------------------
   res_cl <- add_read_groups(res_ex, labels = setNames(as.character(a$cluster), a$RID),
@@ -863,9 +863,9 @@ for (i in seq_len(nrow(top10_examples_regions))) {
 
   ## C: heatmap and cluster footprints side by side --------------------------------------
   h_C <- max(h_C1, h_C2)
-  g_C1 <- grid::grid.grabExpr(plot_read_heatmap(lr, layout = "fire", rows = rows_C1, window = ex,
-      cluster_colors = cl_cols, timepoint_cols = time_cols, ticks = window_breaks(ex),
-      main = example_title(ex), draw = TRUE),
+  g_C1 <- grid::grid.grabExpr(plot_m6a_read_figure(lr, layout = "fire", rows = rows_C1, window = ex,
+      group_colors = cl_cols, timepoint_cols = time_cols, ticks = window_breaks(ex),
+      title = example_title(ex), draw = TRUE, profiles = "none"),
                               width = 9, height = h_C)
   pC <- cowplot::plot_grid(
     cowplot::plot_grid(NULL, NULL, nrow = 1, rel_widths = c(9, 10), labels = c("C1", "C2")),

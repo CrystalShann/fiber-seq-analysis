@@ -6,17 +6,18 @@ source("/project/spott/cshan/fiber-seq/code/parsing_functions/plotting_functions
 # leiden_LCL.Rmd, marcophage_leiden_manhattan.Rmd, the Snakemake plot rule and
 # the fire_frequency / autocorrelation notebooks. Generic builders (palettes,
 # save_figure(), plot_stacked_proportion(), plot_group_profile(),
-# plot_read_heatmap(), ...) live in code/parsing_functions/plotting_functions.r,
+# plot_m6a_read_figure(), ...) live in code/parsing_functions/plotting_functions.r,
 # sourced above. LCL-only report orchestration stays in leiden_LCL.Rmd.
 #
-#   report helpers          embed_report_png(), as_timepoint_factor()
+#   report helpers          embed_report_png()
 #   plot inputs             cluster_composition_inputs(), met_fraction_inputs(),
 #                           signal_profile_inputs(), category_composition_inputs()
 #   LCL Fiber-seq figures   plot_smf_reads(), plot_fiberseq_profiles(), plot_umap(),
 #                           plot_knn_graph(), plot_cluster_pie(),
 #                           methylation_by_cluster(), save_fiberseq_plots() and
 #                           their palettes, legends and tables
-#   plot coordinates        plot_anchor(), plot_positions(), prepare_read_tracks()
+#   shared renderer         plot_smf_reads(), prepare_read_tracks(), plot_anchor()
+#                           and plot_positions() are sourced above
 #   footprints              extract_nucleosomes(), read_footprint_region(),
 #                           cache_footprint_tracks(), region_footprints(),
 #                           footprint_profiles(), signal_profiles()
@@ -59,23 +60,6 @@ embed_report_png <- function(path, label, image_dir) {
 }
 
 
-# ---------------------------------------------------------------------------
-# Turn sample_name / timepoint labels into a factor whose levels follow the
-# palette order (LPS_0, LPS_5, ...), whatever the caller passed in, so plots
-# and legends list timepoints in time order. Labels missing from the palette
-# come after, in order of appearance; a factor is returned unchanged.
-#
-# Inputs:
-#   x              - timepoint labels (character or factor)
-#   timepoint_cols - named colour vector; its names give the level order
-# Output:
-#   factor the same length as x
-# ---------------------------------------------------------------------------
-as_timepoint_factor <- function(x, timepoint_cols = LEIDEN_TIMEPOINT_COLORS) {
-  if (is.factor(x)) return(x)
-  lv <- intersect(names(timepoint_cols), unique(as.character(x)))
-  factor(as.character(x), levels = c(lv, setdiff(unique(as.character(x)), lv)))
-}
 
 
 # ---------------------------------------------------------------------------
@@ -109,119 +93,10 @@ cluster_composition_inputs <- function(res, timepoint_cols = LEIDEN_TIMEPOINT_CO
 
 # ---- Fiber-seq read, allele and composition plots ----
 
-# read haplotype colours (HP1 / HP2, unphased, and reads pooled without phasing)
-LCL_HAPLOTYPE_COLORS <- c(HP1 = "#ADD8E6", HP2 = "#FFF2AE", unphased = "#999999", pooled = "#BBBBBB")
+# Shared coordinate and haplotype helpers are sourced from plotting_functions.r above.
 
 
-# colour of each read-level track: m6A, nucleosome and FiberHMM TF footprints
-LCL_TRACK_COLORS <- c(m6A = "#800080", "ft_nuc_130-160bp" = "#4d4d4d",
-  "FiberHMM_10-30bp" = "#fdae6b", "FiberHMM_40-60bp" = "#f16913",
-  "FiberHMM_60-80bp" = "#a63603")
-# legend label of each track
-LCL_TRACK_LABELS <- c(m6A = "m6A", "ft_nuc_130-160bp" = "nucleosome footprint (130-160 bp)",
-  "FiberHMM_10-30bp" = "TF footprint 10-30 bp", "FiberHMM_40-60bp" = "TF footprint 40-60 bp",
-  "FiberHMM_60-80bp" = "TF footprint 60-80 bp")
-# ---------------------------------------------------------------------------
-# Look up the plot colour of each track, stopping if a track has none.
-#
-# Inputs:
-#   tracks - track names, e.g. c("m6A", "ft_nuc_130-160bp")
-#   colors - named colour vector (default LCL_TRACK_COLORS)
-# Output:
-#   named character vector of colours in the order of tracks, names = tracks
-# ---------------------------------------------------------------------------
-feature_colors <- function(tracks, colors = LCL_TRACK_COLORS) {
-  stopifnot(all(tracks %in% names(colors)))
-  colors[tracks]
-}
-
-# ---------------------------------------------------------------------------
-# Single-molecule footprint plot (as TNF Fig 1): one row per read, faceted by
-# cluster, with the read span as a grey line and its footprints (and m6A
-# calls, if "m6A" is in tracks) as coloured rectangles. Colour bars left of
-# the reads mark each read's cluster, sample and, with include_haplotype, its
-# focal SNP allele ("top_asfire_het" regions) or haplotype. x is relative to
-# the region anchor (plot_anchor(): TSS, focal SNP or region centre); read
-# rows and coordinates come from prepare_read_tracks().
-#
-# Inputs:
-#   result              - clustering result: assignments (RID, cluster factor,
-#                         start, end, sample_name, optional haplotype /
-#                         allele_display), region (incl. annotation,
-#                         region_type), optional group_id (added to the
-#                         title), and allele_display_levels for
-#                         "top_asfire_het" regions
-#   records             - per-read intervals with RID, start (0-based BED),
-#                         end and track, e.g. signal_profiles()$records;
-#                         tracks not in `tracks` are dropped
-#   sample_colors       - colours named by sample label (sample_name up to its
-#                         first "_", or the sample_label_column values)
-#   tracks              - tracks to draw, bottom to top (default
-#                         LCL_FOOTPRINT_TRACKS: footprints only, no m6A)
-#   include_haplotype   - add the allele / haplotype bar and its legend
-#   track_colors, track_labels - colour and legend label per track
-#   sample_label_column - optional assignments column holding sample labels
-# Output:
-#   ggplot object
-# ---------------------------------------------------------------------------
-plot_smf_reads <- function(result, records, sample_colors, tracks = LCL_FOOTPRINT_TRACKS,
-                          include_haplotype = FALSE, track_colors = LCL_TRACK_COLORS,
-                          track_labels = LCL_TRACK_LABELS, sample_label_column = NULL) {
-  records <- records[records$track %in% tracks, , drop = FALSE]
-  prepared <- prepare_read_tracks(result, records, sample_colors, sample_label_column)
-  reads <- prepared$reads
-  features <- prepared$features[prepared$features$track %in% tracks, , drop = FALSE]
-  anchor <- prepared$anchor
-  width <- max(1, anchor$right - anchor$left)
-  feature_colors <- feature_colors(tracks, track_colors)
-  # Draw nucleosomes first and TF footprints on top, as in TNF Fig 1.
-  features <- features[order(match(features$track, tracks)), ]
-  features$ymin <- features$row - 0.45
-  features$ymax <- features$row + 0.45
-  features$fill <- unname(feature_colors[features$track])
-  cluster_colors <- cluster_id_palette(levels(reads$cluster))
-  # colour bars left of the window: cluster, sample, then (optional) allele
-  make_bar <- function(offset, colors) data.frame(cluster = reads$cluster, row = reads$row,
-    left = anchor$left - offset * width, right = anchor$left - (offset - 0.025) * width,
-    fill = unname(colors))
-  bars <- rbind(make_bar(0.075, cluster_colors[as.character(reads$cluster)]),
-                 make_bar(0.040, sample_colors[reads$sample_label]))
-  allele_colors <- if (identical(result$region$region_type, "top_asfire_het"))
-    fiberseq_category_palette(result$allele_display_levels) else LCL_HAPLOTYPE_COLORS
-  allele <- if (identical(result$region$region_type, "top_asfire_het")) as.character(reads$allele_display) else reads$haplotype
-  if (include_haplotype) bars <- rbind(bars, make_bar(0.110, allele_colors[allele]))
-  legend_colors <- c(feature_colors, sample_colors,
-    if (include_haplotype) allele_colors)
-  legend_labels <- c(unname(track_labels[tracks]), names(sample_colors),
-    if (include_haplotype) names(allele_colors))
-  counts <- table(reads$cluster)
-  cluster_labels <- setNames(paste0(names(counts), " (n=", as.integer(counts), ")"), names(counts))
-  ticks <- pretty(c(anchor$left, anchor$right), n = 6)
-  ggplot2::ggplot() +
-    ggplot2::geom_segment(data = reads, ggplot2::aes(x = left, xend = right, y = row, yend = row),
-      color = "grey80", linewidth = 0.25) +
-    ggplot2::geom_rect(data = features,
-      ggplot2::aes(xmin = left, xmax = right, ymin = ymin, ymax = ymax, fill = fill)) +
-    ggplot2::geom_rect(data = bars,
-      ggplot2::aes(xmin = left, xmax = right, ymin = row - 0.5, ymax = row + 0.5, fill = fill)) +
-    ggplot2::geom_vline(xintercept = 0, linetype = "dashed", color = "grey40", linewidth = 0.3) +
-    ggplot2::scale_fill_identity(guide = "legend", name = NULL,
-      breaks = unname(legend_colors), labels = legend_labels) +
-    ggplot2::scale_x_continuous(limits = c(anchor$left - (if (include_haplotype) 0.12 * width else 0.085 * width),
-      anchor$right + 0.5), breaks = ticks[ticks >= anchor$left & ticks <= anchor$right], expand = c(0, 0)) +
-    ggplot2::scale_y_reverse(expand = ggplot2::expansion(add = 0.6)) +
-    ggplot2::facet_grid(cluster ~ ., scales = "free_y", space = "free_y",
-      labeller = ggplot2::as_labeller(cluster_labels)) +
-    ggplot2::labs(x = anchor$x_label, y = "SMF reads",
-      title = paste(c(result$region$annotation, result$group_id), collapse = " | "),
-      subtitle = "One row per retained molecule; saved m6A-defined Leiden clusters") +
-    ggplot2::guides(fill = ggplot2::guide_legend(ncol = 4, byrow = TRUE)) +
-    cowplot::theme_cowplot(font_size = 10) +
-    ggplot2::theme(axis.text.y = ggplot2::element_blank(), axis.ticks.y = ggplot2::element_blank(),
-      axis.line.y = ggplot2::element_blank(), strip.text.y = ggplot2::element_text(angle = 0),
-      panel.spacing.y = grid::unit(2, "mm"), legend.position = "bottom",
-      legend.text = ggplot2::element_text(size = 8), legend.key.size = grid::unit(3, "mm"))
-}
+# Read-level footprint rendering and palettes are shared in plotting_functions.r.
 
 # ---------------------------------------------------------------------------
 # Long table of the per-cluster mean m6A of every clustering feature, for the
@@ -328,28 +203,6 @@ category_composition_inputs <- function(res, column, colors, label_fun = identit
 
 
 
-# ---------------------------------------------------------------------------
-# Colours for the sample / allele categories of the Fiber-seq panels.
-# Categories are sorted, with "unphased" and "Unknown allele" moved last and
-# coloured dark grey; focal SNP alleles ("rs123: A") get fixed colour-blind-
-# safe colours (up to four); all others get "Dynamic" HCL colours.
-#
-# Inputs:
-#   categories - category labels (repeats allowed)
-# Output:
-#   named character vector of colours, names = sorted unique categories
-# ---------------------------------------------------------------------------
-fiberseq_category_palette <- function(categories) {
-  categories <- sort(unique(as.character(categories)))
-  categories <- c(setdiff(categories, c("unphased", "Unknown allele")),
-    intersect(c("unphased", "Unknown allele"), categories))
-  colors <- setNames(grDevices::hcl.colors(length(categories), "Dynamic"), categories)
-  focal <- categories[grepl("^rs[0-9]+: [ACGT]$", categories)]
-  colors[focal] <- c("#0072B2", "#D55E00", "#CC79A7", "#009E73")[seq_along(focal)]
-  unknown <- intersect(c("unphased", "Unknown allele"), categories)
-  colors[unknown] <- "#555555"
-  colors
-}
 
 # ---------------------------------------------------------------------------
 # Standalone legend (coloured points) to stack under cowplot figures, taken
@@ -777,7 +630,7 @@ plot_methylation_by_cluster <- function(summary, region) {
 # The result first goes through fiberseq_display_result() and the tables come
 # from fiberseq_tables(). include_read_panels also writes the LCL detail
 # panels, using methylation_by_cluster() / plot_methylation_by_cluster()
-# (above) and plot_read_heatmap() (plotting_functions.r).
+# (above) and plot_m6a_read_figure() (plotting_functions.r).
 #
 # Inputs:
 #   result              - clustering result: assignments, region, focal /
@@ -871,13 +724,13 @@ save_fiberseq_plots <- function(result, footprints, output_dir, sample_colors,
     summary <- methylation_by_cluster(result)
     save_figure(plot_methylation_by_cluster(summary, result$region), file.path(plot_dir, "methylation_proportion_by_cluster.pdf"),
       width = 8, height = 4.5)
-    heatmap <- plot_read_heatmap(result, result$region, detail_colors,
+    heatmap <- plot_m6a_read_figure(result, region = result$region, sample_colors = detail_colors,
       include_haplotype = TRUE, variants = result$variants,
-      show_cluster_profiles = TRUE)
+      profiles = "groups")$heatmap
     save_figure(heatmap, file.path(plot_dir, "heatmap_m6a_footprints.pdf"), width = 14,
       height = 11 + 0.55 * result$n_clusters,
       draw = function(x) ComplexHeatmap::draw(x, newpage = FALSE))
-    save_figure(plot_smf_reads(result, records, detail_colors, include_haplotype = TRUE), file.path(plot_dir, "fig1_read_footprints.pdf"),
+    save_figure(plot_smf_reads(result, records, detail_colors, tracks = LCL_FOOTPRINT_TRACKS, include_haplotype = TRUE), file.path(plot_dir, "fig1_read_footprints.pdf"),
       width = 12, height = max(7, 0.03 * nrow(result$assignments) + 3.5 + 0.3 * result$n_clusters), limitsize = FALSE)
     # fig2: m6A and footprint occupancy profiles, one facet per cluster
     save_figure(local({
@@ -988,32 +841,6 @@ extracted_path <- function(sample_table, chromosome, feature) {
             paste0(sample_table$sample_name, ".ft_extracted_", feature, ".", chromosome, ".bed.gz"))
 }
 
-# ---------------------------------------------------------------------------
-# Collapse sample-level variants to exact in-window SNP positions and REF/ALT
-# bases, for the SNP marks under plot_read_heatmap(). Only a single-base REF
-# with single-base ALT allele(s) counts; labels of several variants at one
-# position are joined with "; ".
-#
-# Inputs:
-#   variants - variant table with chr, pos, ref, alt and variant_id ("." or NA
-#              is shown as "SNP"); NULL or empty gives no SNPs
-#   region   - region row with chr, analysis_start and analysis_end
-# Output:
-#   data.frame with pos (integer) and label ("<id> <pos> <ref>><alt>"), one
-#   row per SNP position; zero rows when there is none
-# ---------------------------------------------------------------------------
-window_snps <- function(variants, region) {
-  empty <- data.frame(pos = integer(), label = character())
-  if (is.null(variants) || !nrow(variants)) return(empty)
-  snps <- variants[variants$chr == region$chr & variants$pos >= region$analysis_start &
-    variants$pos <= region$analysis_end & nchar(variants$ref) == 1L &
-    grepl("^[ACGT](,[ACGT])*$", variants$alt), , drop = FALSE]
-  if (!nrow(snps)) return(empty)
-  snps$id <- ifelse(is.na(snps$variant_id) | snps$variant_id == ".", "SNP", snps$variant_id)
-  snps$label <- paste0(snps$id, " ", snps$pos, " ", snps$ref, ">", snps$alt)
-  labels <- tapply(snps$label, snps$pos, function(x) paste(unique(x), collapse = "; "))
-  data.frame(pos = as.integer(names(labels)), label = unname(labels))
-}
 
 
 # ---------------------------------------------------------------------------
@@ -1204,97 +1031,6 @@ m6a_intervals <- function(result) {
     end = positions, size = rep(1L, length(identifiers)), track = rep("m6A", length(identifiers)))
 }
 
-# ---------------------------------------------------------------------------
-# Choose the x-axis origin and orientation for a region. A focal-SNP region is
-# centred on the SNP and always retains genome order, even when promoter
-# metadata is present. Only a promoter with a known +/- strand and TSS is
-# TSS-anchored, flipped on the minus strand so upstream is negative. Any other
-# region is centred on the middle of its window.
-#
-# Inputs:
-#   region - region row: analysis_start / analysis_end (else start / end),
-#            and optionally focal_pos, focal_snp, region_type, tss, strand
-# Output:
-#   list(anchor = origin position, direction = 1, or -1 for a minus-strand
-#   promoter, left / right = window ends relative to the anchor, promoter =
-#   TRUE if TSS-anchored, x_label = matching axis title)
-# ---------------------------------------------------------------------------
-plot_anchor <- function(region) {
-  focal <- !is.null(region$focal_pos) && !is.na(region$focal_pos)
-  promoter <- !focal && isTRUE(region$region_type == "promoter") &&
-    !is.null(region$tss) && !is.na(region$tss) && isTRUE(region$strand %in% c("+", "-"))
-  start <- if (!is.null(region$analysis_start)) region$analysis_start else region$start
-  end <- if (!is.null(region$analysis_end)) region$analysis_end else region$end
-  anchor <- if (focal) region$focal_pos else if (promoter) region$tss else if (length(c(start, end))) floor(mean(c(start, end))) else NA_real_
-  direction <- if (promoter && isTRUE(region$strand == "-")) -1L else 1L
-  bounds <- sort(direction * (c(start, end) - anchor))
-  list(anchor = anchor, direction = direction, left = bounds[1], right = bounds[2],
-    promoter = promoter,
-    x_label = if (focal) paste0("Position relative to ", region$focal_snp, " (bp)") else if (promoter) "Position relative to canonical TSS (bp); upstream < 0" else "Position relative to region centre (bp)")
-}
-
-# ---------------------------------------------------------------------------
-# Convert genomic positions to plot positions relative to the region anchor
-# (plot_anchor()), strand-oriented for promoters. Positions are 1-based
-# inclusive: convert BED starts with +1 before calling; BED exclusive ends
-# already equal the last included 1-based position.
-#
-# Inputs:
-#   pos    - 1-based genomic positions
-#   region - region row (see plot_anchor())
-# Output:
-#   numeric vector of bp from the anchor (upstream < 0 for promoters)
-# ---------------------------------------------------------------------------
-plot_positions <- function(pos, region) {
-  anchor <- plot_anchor(region)
-  anchor$direction * (pos - anchor$anchor)
-}
-
-# ---------------------------------------------------------------------------
-# Lay out reads and their intervals for plot_smf_reads(): reads are ordered by
-# cluster, start and RID and numbered within their cluster, and reads and
-# intervals get anchor-relative left / right ends clipped to the window
-# (intervals widened by 0.5 bp on each side so 1-bp calls stay visible).
-#
-# Inputs:
-#   result              - clustering result: assignments (RID, cluster, start,
-#                         end, sample_name, optional haplotype) and region
-#   records             - per-read intervals with RID, start (0-based BED),
-#                         end; intervals of reads not in assignments dropped
-#   sample_colors       - colours named by sample label; every read's label
-#                         must be present
-#   sample_label_column - optional assignments column with sample labels
-#                         (default: sample_name up to its first "_")
-# Output:
-#   list(reads = assignments plus row, sample_label, haplotype ("pooled" if
-#   absent), left, right; features = records plus row, cluster, left, right;
-#   anchor = plot_anchor() of the region; region)
-# ---------------------------------------------------------------------------
-prepare_read_tracks <- function(result, records, sample_colors, sample_label_column = NULL) {
-  anchor <- plot_anchor(result$region)
-  reads <- result$assignments
-  reads <- reads[order(reads$cluster, reads$start, reads$RID), , drop = FALSE]
-  reads$row <- as.integer(ave(seq_len(nrow(reads)), reads$cluster, FUN = seq_along))
-  reads$sample_label <- if (is.null(sample_label_column)) sub("_.*$", "", reads$sample_name) else
-    reads[[sample_label_column]]
-  stopifnot(length(reads$sample_label) == nrow(reads))
-  stopifnot(all(reads$sample_label %in% names(sample_colors)))
-  if (!"haplotype" %in% names(reads)) reads$haplotype <- "pooled"
-  relative_start <- plot_positions(reads$start, result$region)
-  relative_end <- plot_positions(reads$end, result$region)
-  reads$left <- pmax(pmin(relative_start, relative_end), anchor$left)
-  reads$right <- pmin(pmax(relative_start, relative_end), anchor$right)
-  matched <- match(records$RID, reads$RID)
-  records <- records[!is.na(matched), , drop = FALSE]
-  matched <- matched[!is.na(matched)]
-  records$row <- reads$row[matched]
-  records$cluster <- reads$cluster[matched]
-  relative_start <- plot_positions(records$start + 1L, result$region)
-  relative_end <- plot_positions(records$end, result$region)
-  records$left <- pmax(pmin(relative_start, relative_end) - 0.5, anchor$left - 0.5)
-  records$right <- pmin(pmax(relative_start, relative_end) + 0.5, anchor$right + 0.5)
-  list(reads = reads, features = records, anchor = anchor, region = result$region)
-}
 
 
 # ---------------------------------------------------------------------------
@@ -1561,8 +1297,9 @@ cache_footprint_tracks <- function(regions, tracks_dir, cache_dir, workers = 2L,
 #   assignments - clustered reads with RID and original_RID (unique)
 # Output:
 #   list(records = footprints of the clustered reads overlapping the region:
-#   chr, start, end, original_RID, size, track, RID; tracks = track name of
-#   each cache of this chromosome, named by cache path)
+#   chr, start, end, original_RID, size, track, RID, each footprint once (a
+#   60 bp footprint in both the 40-60 and 60-80 bp files is kept as 60-80);
+#   tracks = track name of each cache of this chromosome, named by cache path)
 # ---------------------------------------------------------------------------
 region_footprints <- function(caches, region, assignments) {
   if (anyDuplicated(assignments$original_RID)) {
@@ -1577,7 +1314,17 @@ region_footprints <- function(caches, region, assignments) {
     records$RID <- assignments$RID[matched]
     records[!is.na(matched), , drop = FALSE]
   })
-  list(records = dplyr::bind_rows(pieces),
+  records <- dplyr::bind_rows(pieces)
+  # 60 bp footprints are listed in both the 40-60 and 60-80 bp files: keep one copy, the one in the larger
+  # size class (as assign_size_class() does), so no footprint is counted twice
+  if (nrow(records)) {
+    upper <- as.integer(sub("^FiberHMM_[0-9]+-([0-9]+)bp$", "\\1", records$track))
+    stopifnot(!anyNA(upper))
+    by_size <- order(-upper)
+    repeated <- duplicated(records[by_size, c("RID", "start", "end")])
+    records <- records[sort(by_size[!repeated]), , drop = FALSE]
+  }
+  list(records = records,
        tracks = vapply(caches, function(cache) {
          sub("^combined_chr[^_]+_(.*)_fps\\.bed\\.gz.rds$", "FiberHMM_\\1", basename(cache))
        }, character(1)))

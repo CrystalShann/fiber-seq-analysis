@@ -1434,7 +1434,7 @@ for (entry in region_results) {
 source("/project/spott/cshan/fiber-seq/code/parsing_functions/plotting_functions.r", local = TRUE)
 for (entry in region_results) {
   cat("\n\n### ", entry$region_id, "\n\n", sep = "")
-  figure <- report_fiberseq_figure(entry, function(result) autocor_acf_heatmap(result) + plot_read_heatmap(result, result$region, sample_palette(result$assignments$sample_name), include_haplotype = TRUE, variants = result$variants, show_cluster_profiles = TRUE, cluster_label = "Autocorrelation-defined Leiden clusters"))
+  figure <- report_fiberseq_figure(entry, function(result) autocor_acf_heatmap(result) + plot_m6a_read_figure(result, region = result$region, sample_colors = sample_palette(result$assignments$sample_name), include_haplotype = TRUE, variants = result$variants, profiles = "groups", cluster_label = "Autocorrelation-defined Leiden clusters")$heatmap)
   report_pdf_figure(figure, fiberseq_figure_size(entry, "acf_heatmap")[1], fiberseq_figure_size(entry, "acf_heatmap")[2], paste(entry$region_id, "ACF and genomic m6A heatmaps", sep = " — "), file.path(entry$folder, "autocorrelation", "acf_and_m6a_heatmaps.pdf"))
 }
 ```
@@ -1466,7 +1466,7 @@ for (entry in region_results) {
 ```{r figure-read-footprints, echo=FALSE, results='asis', fig.height=12, purl=TRUE}
 for (entry in region_results) {
   cat("\n\n### ", entry$region_id, "\n\n", sep = "")
-  figure <- report_fiberseq_figure(entry, function(result) plot_smf_reads(result, signal_profiles(result, result$footprints)$records, sample_palette(result$assignments$sample_name), include_haplotype = TRUE) + ggplot2::labs(subtitle = "One row per retained molecule; saved autocorrelation-defined Leiden clusters"))
+  figure <- report_fiberseq_figure(entry, function(result) plot_smf_reads(result, signal_profiles(result, result$footprints)$records, sample_palette(result$assignments$sample_name), tracks = LCL_FOOTPRINT_TRACKS, include_haplotype = TRUE) + ggplot2::labs(subtitle = "One row per retained molecule; saved autocorrelation-defined Leiden clusters"))
   report_pdf_figure(figure, fiberseq_figure_size(entry, "reads")[1], fiberseq_figure_size(entry, "reads")[2], paste(entry$region_id, "Read-level footprints", sep = " — "), file.path(entry$folder, "autocorrelation", "fig1_read_footprints.pdf"))
 }
 ```
@@ -1477,7 +1477,7 @@ for (entry in region_results) {
 source("/project/spott/cshan/fiber-seq/code/parsing_functions/plotting_functions.r", local = TRUE)
 for (entry in region_results) {
   cat("\n\n### ", entry$region_id, "\n\n", sep = "")
-  figure <- report_fiberseq_figure(entry, function(result) plot_read_heatmap(result, result$region, sample_palette(result$assignments$sample_name), include_haplotype = TRUE, variants = result$variants, show_cluster_profiles = TRUE, cluster_label = "Autocorrelation-defined Leiden clusters"))
+  figure <- report_fiberseq_figure(entry, function(result) plot_m6a_read_figure(result, region = result$region, sample_colors = sample_palette(result$assignments$sample_name), include_haplotype = TRUE, variants = result$variants, profiles = "groups", cluster_label = "Autocorrelation-defined Leiden clusters")$heatmap)
   report_pdf_figure(figure, fiberseq_figure_size(entry, "heatmap")[1], fiberseq_figure_size(entry, "heatmap")[2], paste(entry$region_id, "m6A and footprint heatmaps", sep = " — "), file.path(entry$folder, "autocorrelation", "heatmap_m6a_footprints.pdf"))
 }
 ```
@@ -1744,7 +1744,7 @@ for (entry in m6a_results) {
 source("/project/spott/cshan/fiber-seq/code/parsing_functions/plotting_functions.r", local = TRUE)
 for (entry in m6a_results) {
   cat("\n\n### ", entry$region_id, "\n\n", sep = "")
-  figure <- report_fiberseq_figure(entry, function(result) autocor_acf_heatmap(result) + plot_read_heatmap(result, result$region, sample_palette(result$assignments$sample_name), include_haplotype = TRUE, variants = result$variants, show_cluster_profiles = TRUE, cluster_label = "m6A-defined Leiden clusters"))
+  figure <- report_fiberseq_figure(entry, function(result) autocor_acf_heatmap(result) + plot_m6a_read_figure(result, region = result$region, sample_colors = sample_palette(result$assignments$sample_name), include_haplotype = TRUE, variants = result$variants, profiles = "groups", cluster_label = "m6A-defined Leiden clusters")$heatmap)
   report_pdf_figure(figure, fiberseq_figure_size(entry, "acf_heatmap")[1], fiberseq_figure_size(entry, "acf_heatmap")[2], paste(entry$region_id, "m6A Leiden clusters: ACF and genomic m6A heatmaps", sep = " — "), file.path(entry$folder, "leiden", "m6a_leiden_acf_and_m6a_heatmaps.pdf"))
 }
 ```
@@ -1754,7 +1754,7 @@ for (entry in m6a_results) {
 ```{r figure-m6a-leiden-read-footprints, echo=FALSE, results='asis', fig.height=12, purl=TRUE}
 for (entry in m6a_results) {
   cat("\n\n### ", entry$region_id, "\n\n", sep = "")
-  figure <- report_fiberseq_figure(entry, function(result) plot_smf_reads(result, signal_profiles(result, result$footprints)$records, sample_palette(result$assignments$sample_name), include_haplotype = TRUE) + ggplot2::labs(subtitle = "One row per retained molecule; m6A-defined Leiden clusters"))
+  figure <- report_fiberseq_figure(entry, function(result) plot_smf_reads(result, signal_profiles(result, result$footprints)$records, sample_palette(result$assignments$sample_name), tracks = LCL_FOOTPRINT_TRACKS, include_haplotype = TRUE) + ggplot2::labs(subtitle = "One row per retained molecule; m6A-defined Leiden clusters"))
   report_pdf_figure(figure, fiberseq_figure_size(entry, "reads")[1], fiberseq_figure_size(entry, "reads")[2], paste(entry$region_id, "m6A Leiden clusters: read-level footprints", sep = " — "), file.path(entry$folder, "leiden", "m6a_leiden_read_footprints.pdf"))
 }
 ```

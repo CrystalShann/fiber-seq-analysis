@@ -180,7 +180,7 @@ for (i in detail_index) {
   if (!knitting) {
     # Interactive run: show the figures directly instead of generating sections.
     print(hap$plot)
-    plot_read_heatmap(result, result$region, short_colors, include_haplotype = TRUE, variants = result$variants, show_cluster_profiles = TRUE, cluster_label = label, draw = TRUE)
+    plot_m6a_read_figure(result, region = result$region, sample_colors = short_colors, include_haplotype = TRUE, variants = result$variants, profiles = "groups", cluster_label = label, draw = TRUE)
     next
   }
   slug <- sprintf("k%d-res%s", parameter_pairs$k[i],
@@ -201,7 +201,7 @@ for (i in detail_index) {
     sprintf("```{r heatmap-%s, fig.width=14, fig.height=%.2f, echo=FALSE}",
       slug, min(11 + .55 * result$n_clusters, 40)),
     'source("/project/spott/cshan/fiber-seq/code/parsing_functions/plotting_functions.r", local = TRUE)',
-    "plot_read_heatmap(result, result$region, short_colors, include_haplotype = TRUE, variants = result$variants, show_cluster_profiles = TRUE, cluster_label = label, draw = TRUE)",
+    "plot_m6a_read_figure(result, region = result$region, sample_colors = short_colors, include_haplotype = TRUE, variants = result$variants, profiles = \"groups\", cluster_label = label, draw = TRUE)",
     "```", ""),
     envir = environment(), quiet = TRUE), sep = "\n")
 }

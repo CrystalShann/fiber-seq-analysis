@@ -15,11 +15,40 @@
 # 4. phase cache: phase blocks and read level haplotags
 
 lcl_filter_focal_heterozygotes <- function(dat, region, sample_table, phase_cache) {
+  # REF/ALT label of every read at the lead SNP (steps 1-3)
+  labeled <- lcl_focal_allele_reads(dat$rids_df, region, sample_table, phase_cache)
+  reads <- labeled$reads
+  kept <- reads[reads$retained_for_analysis, , drop = FALSE]
+  if (nrow(kept) < 3L || length(unique(kept$allele_label)) != 2L)
+    stop("Selected peak has insufficient resolved full-span reads or lacks one allele: ", region$region_id)
+  dat$rids_df <- kept
+  dat$met_mat <- dat$met_mat[kept$RID, , drop = FALSE]
+  dat$met_mat <- dat$met_mat[, Matrix::colSums(dat$met_mat) > 0, drop = FALSE]
+  if (ncol(dat$met_mat) < 2L) stop("Fewer than two observed m6A sites after filtering: ", region$region_id)
+  dat$read_filter_audit <- reads
+  dat$variants <- labeled$variants
+  dat$focal <- labeled$focal
+  dat
+}
+
+
+# ---------------------------------------------------------------------------------
+# label every read at the lead SNP by read-level phasing (steps 1-3 above); no read is dropped
+# ---------------------------------------------------------------------------------
+
+# Used by lcl_filter_focal_heterozygotes() and by pair_genotype_calls() (parsing_functions/plotting_functions.r)
+# inputs: reads (sample_name, original_RID), region (chr, focal_pos, focal_snp, ref, alt, region_id,
+#   analysis_start, analysis_end), sample table and phase cache as above
+# output: list(reads = reads plus haplotype, phase_set, allele_label ("<focal_snp>: <base>" when resolved),
+#   allele_status, focal_genotype and retained_for_analysis = TRUE for reads with a haplotag in the phase block
+#   holding the lead SNP, where the donor's phased VCF is 0|1 or 1|0; variants; focal)
+
+lcl_focal_allele_reads <- function(reads, region, sample_table, phase_cache) {
   # define lead SNP: chr, pos, variant id, ref, alt
   focal <- data.frame(chr = region$chr, pos = region$focal_pos,
     variant_id = region$focal_snp, ref = region$ref, alt = region$alt)
-  # assign haplotags (HP1/HP2) to reads 
-  phased <- annotate_lcl_haplotypes(dat, region, sample_table, phase_cache)
+  # assign haplotags (HP1/HP2) to reads
+  phased <- annotate_lcl_haplotypes(list(rids_df = reads), region, sample_table, phase_cache)
   # convert haplotags to genotype
   reads <- lcl_allele_labels(phased$reads, phased$variants, focal)
   reads$focal_genotype <- NA_character_
@@ -38,17 +67,7 @@ lcl_filter_focal_heterozygotes <- function(dat, region, sample_table, phase_cach
     reads$retained_for_analysis <- !is.na(reads$focal_genotype) &
       reads$haplotype %in% c("HP1", "HP2") & reads$allele_status == "phased_focal_genotype"
   }
-  kept <- reads[reads$retained_for_analysis, , drop = FALSE]
-  if (nrow(kept) < 3L || length(unique(kept$allele_label)) != 2L)
-    stop("Selected peak has insufficient resolved full-span reads or lacks one allele: ", region$region_id)
-  dat$rids_df <- kept
-  dat$met_mat <- dat$met_mat[kept$RID, , drop = FALSE]
-  dat$met_mat <- dat$met_mat[, Matrix::colSums(dat$met_mat) > 0, drop = FALSE]
-  if (ncol(dat$met_mat) < 2L) stop("Fewer than two observed m6A sites after filtering: ", region$region_id)
-  dat$read_filter_audit <- reads
-  dat$variants <- phased$variants
-  dat$focal <- focal
-  dat
+  list(reads = reads, variants = phased$variants, focal = focal)
 }
 
 

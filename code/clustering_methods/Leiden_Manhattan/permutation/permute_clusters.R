@@ -184,12 +184,12 @@ plot_gene <- function(group, gene) {
     current_sparse <- Matrix::Matrix(current, sparse = TRUE)
     title <- sprintf("%s | %s\n%s | %d reads, %d clusters | Q = %.3f\nk = %d, resolution = %g | TSS-relative bp",
       gene, group, label, nrow(mat), result$n_clusters, modularity, p$k_neighbors, p$resolution)
-    panels[[i + 1L]] <<- plot_read_heatmap(
-      list(assignments = rows, site_met_mat = current_sparse), example_region(g),
-      example_sample_colors(rows$sample_name), show_cluster_profiles = TRUE,
+    panels[[i + 1L]] <<- plot_m6a_read_figure(
+      list(assignments = rows, site_met_mat = current_sparse), region = example_region(g),
+      sample_colors = example_sample_colors(rows$sample_name), profiles = "groups",
       heatmap_options = list(column_title = title, column_title_gp = grid::gpar(fontsize = 10),
         left_annotation = ComplexHeatmap::rowAnnotation(cluster = rows$cluster,
-          col = list(cluster = cluster_id_palette(levels(rows$cluster))))))
+          col = list(cluster = cluster_id_palette(levels(rows$cluster))))))$heatmap
     matrices[[i + 1L]] <<- current_sparse
     assignments[[i + 1L]] <<- a
     output <- file.path(PLOT_DIR, paste0(gene, ".pdf"))

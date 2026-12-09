@@ -9,18 +9,22 @@ GENOME <- '/project/spott/cshan/annotations/hg38.fa'
 MIN_READS <- 20L
 MIN_CLUSTERS <- 1L
 # Tables go to OUT/<run>/tables; sequence figures go to OUT/<run>/plots. Runs:
-#   default: original seed-1 clusters of recurrent_patterns/tables -> k10_n1_non_consensus
+#   default: original seed-1 clusters of recurrent_patterns/tables -> tss_2kb_k10_n1_non_consensus
 #   CONSENSUS_K + CONSENSUS_RESOLUTION: consensus clusters of
-#     LCL_project/Leiden_manhattan/parameters_test/tables/consensus_cluster_k<K>_n<R> -> consensus_k<K>_n<R>
+#     LCL_project/Leiden_manhattan/parameters_test/tables/consensus_cluster_k<K>_n<R> -> tss_2kb_consensus_k<K>_n<R>
+#     The original k=10, resolution=1 consensus assignments are in consensus_cluster/.
 #   + CONSENSUS_FLANK=<bp>: its TSS +/- <bp> run tss_<2*bp>bp_consensus_k<K>_n<R> (whole kb as
 #     tss_<n>kb_..., e.g. 500 -> tss_1kb_consensus_k<K>_n<R>), the same name here
 FLANK <- as.integer(Sys.getenv('CONSENSUS_FLANK', NA))
 CONSENSUS_RUN <- if (!nzchar(Sys.getenv('CONSENSUS_K'))) '' else {
   kn <- sprintf('k%d_n%g', as.integer(Sys.getenv('CONSENSUS_K')), as.numeric(Sys.getenv('CONSENSUS_RESOLUTION')))
+  if (is.na(FLANK) && kn == 'k10_n1') 'consensus_cluster' else
   if (is.na(FLANK)) paste0('consensus_cluster_', kn) else sprintf('tss_%s_consensus_%s',
     if ((2L * FLANK) %% 1000L == 0L) sprintf('%dkb', (2L * FLANK) %/% 1000L) else sprintf('%dbp', 2L * FLANK), kn)
 }
-RUN_NAME <- if (nzchar(CONSENSUS_RUN)) sub('^consensus_cluster_', 'consensus_', CONSENSUS_RUN) else 'k10_n1_non_consensus'
+RUN_NAME <- if (!nzchar(CONSENSUS_RUN)) 'tss_2kb_k10_n1_non_consensus' else
+  if (CONSENSUS_RUN == 'consensus_cluster') 'tss_2kb_consensus_k10_n1' else
+    sub('^consensus_cluster_', 'tss_2kb_consensus_', CONSENSUS_RUN)
 CLUSTER_DIR <- if (nzchar(CONSENSUS_RUN)) file.path(PROJECT, 'LCL_project/Leiden_manhattan/parameters_test/tables',
   CONSENSUS_RUN) else file.path(BASE, 'recurrent_patterns/tables')
 
