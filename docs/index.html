@@ -101,8 +101,12 @@
         </section>
         <section id="annotate-promoter-cluster" aria-labelledby="annotate-promoter-heading">
           <h2 id="annotate-promoter-heading">Annotate promoter clusters</h2>
-          <p class="description">Promoter-level summaries of the per-gene Leiden clusters of example housekeeping, cell-type-specific and non-expressed genes in LCL.</p>
+          <p class="description">Promoter-level summaries of molecule clusters in LCL, including genome-wide Shannon entropy at canonical protein-coding transcription start sites and comparisons of example genes.</p>
           <div class="reports">
+            <article>
+              <h3><a href="annotate_promoter_cluster/all_protein_coding_TSS_entropy.html">Shannon entropy across canonical protein-coding TSSs</a></h3>
+              <p>Shannon entropy at the canonical transcription start site of each protein-coding gene, calculated from molecule cluster proportions to summarize both the number of clusters and their relative abundance.</p>
+            </article>
             <article>
               <h3><a href="annotate_promoter_cluster/shannon_cluster_entropy.html">Shannon entropy: window size and clustering parameters</a></h3>
               <p>Tests how the clustering parameters and the TSS window size change the Shannon entropy of each promoter's cluster proportions. Compares TSS ±250 bp and ±500 bp windows clustered with consensus Leiden (k = 15 neighbours, resolution 0.5), with m6A heatmaps of the three highest and three lowest entropy genes.</p>
